@@ -199,6 +199,128 @@
     // TW-G7 faces model -Z. Align that axis with the path tangent.
     model.rotation.y = Math.atan2(-dx,-dz);
   }
+  function makeLampPoolBatch(T, parent, lampPositions) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+    grad.addColorStop(0, 'rgba(255,212,138,0.62)');
+    grad.addColorStop(0.45, 'rgba(255,194,104,0.34)');
+    grad.addColorStop(0.80, 'rgba(245,172,82,0.10)');
+    grad.addColorStop(1, 'rgba(245,172,82,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+    const tex = new T.CanvasTexture(canvas);
+    const geo = new T.PlaneGeometry(1, 1);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new T.MeshBasicMaterial({
+      map: tex, transparent: true, opacity: 0, depthWrite: false,
+      blending: T.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -3
+    });
+    const list = lampPositions && lampPositions.length ? lampPositions : [];
+    const mesh = new T.InstancedMesh(geo, mat, Math.max(1, list.length));
+    mesh.name = 'Park_streetlamp_road_pools';
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 3;
+    mesh.visible = false;
+    const dummy = new T.Object3D();
+    list.forEach(([lx, ly], i) => {
+      // Blender (x, y, z) -> glTF Y-up (x, z, -y)
+      dummy.position.set(lx, 0.068, -ly);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(11.5, 1, 10.5);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.count = list.length;
+    mesh.instanceMatrix.needsUpdate = true;
+    parent.add(mesh);
+    return {
+      mesh, mat,
+      setGlow(v) {
+        mat.opacity = v * 0.92;
+        mesh.visible = v > 0.01 && list.length > 0;
+      },
+      dispose() {
+        mesh.removeFromParent(); mesh.dispose(); geo.dispose(); mat.dispose(); tex.dispose();
+      }
+    };
+  }
+  function makeVehicleLightsBatch(T, parent) {
+    // 1) Headlight & taillight glowing dots + 2) Ground headlight throw cones
+    const dotGeo = new T.BoxGeometry(0.18, 0.14, 0.34);
+    const headMat = new T.MeshBasicMaterial({ color: '#fff4d4', transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+    const tailMat = new T.MeshBasicMaterial({ color: '#ff3428', transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+    const headMesh = new T.InstancedMesh(dotGeo, headMat, 12);
+    const tailMesh = new T.InstancedMesh(dotGeo, tailMat, 12);
+    headMesh.name = 'Park_vehicle_headlights'; headMesh.frustumCulled = false; headMesh.renderOrder = 4; headMesh.visible = false;
+    tailMesh.name = 'Park_vehicle_taillights'; tailMesh.frustumCulled = false; tailMesh.renderOrder = 4; tailMesh.visible = false;
+
+    const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(8, 32, 2, 34, 32, 32);
+    g.addColorStop(0, 'rgba(255,244,210,0.58)');
+    g.addColorStop(0.55, 'rgba(255,232,175,0.22)');
+    g.addColorStop(1, 'rgba(255,220,150,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(4, 24); ctx.lineTo(62, 6); ctx.lineTo(62, 58); ctx.lineTo(4, 40); ctx.closePath(); ctx.fill();
+    const beamTex = new T.CanvasTexture(c);
+    const beamGeo = new T.PlaneGeometry(1, 1);
+    beamGeo.rotateX(-Math.PI / 2);
+    beamGeo.translate(0.5, 0, 0); // stretches along +X forward
+    const beamMat = new T.MeshBasicMaterial({
+      map: beamTex, transparent: true, opacity: 0, depthWrite: false,
+      blending: T.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -3
+    });
+    const beamMesh = new T.InstancedMesh(beamGeo, beamMat, 6);
+    beamMesh.name = 'Park_vehicle_headlight_cones'; beamMesh.frustumCulled = false; beamMesh.renderOrder = 3; beamMesh.visible = false;
+
+    parent.add(headMesh, tailMesh, beamMesh);
+    const dummy = new T.Object3D();
+    let glow = 0;
+    return {
+      reset() { headMesh.count = 0; tailMesh.count = 0; beamMesh.count = 0; },
+      addVehicle(x, z, yaw, halfLen, halfWidth, hY = 0.72, beamLen = 11.5) {
+        const cs = Math.cos(yaw), sn = Math.sin(yaw);
+        // Local forward in E8 glTF space is (+cos(yaw), -sin(yaw)) in (x, z)
+        const fx = cs, fz = -sn, rx = sn, rz = cs;
+        for (const side of [-1, 1]) {
+          // Headlights (front)
+          dummy.position.set(x + fx * halfLen + rx * halfWidth * side, hY, z + fz * halfLen + rz * halfWidth * side);
+          dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix();
+          if (headMesh.count < 12) headMesh.setMatrixAt(headMesh.count++, dummy.matrix);
+          // Taillights (rear)
+          dummy.position.set(x - fx * halfLen + rx * halfWidth * side, hY, z - fz * halfLen + rz * halfWidth * side);
+          dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix();
+          if (tailMesh.count < 12) tailMesh.setMatrixAt(tailMesh.count++, dummy.matrix);
+        }
+        // Headlight throw cone projected on road surface ahead of bumper
+        if (beamMesh.count < 6) {
+          dummy.position.set(x + fx * (halfLen - 0.1), 0.072, z + fz * (halfLen - 0.1));
+          dummy.rotation.set(0, yaw, 0); dummy.scale.set(beamLen, 1, halfWidth * 4.4); dummy.updateMatrix();
+          beamMesh.setMatrixAt(beamMesh.count++, dummy.matrix);
+        }
+      },
+      commit() {
+        headMesh.instanceMatrix.needsUpdate = true;
+        tailMesh.instanceMatrix.needsUpdate = true;
+        beamMesh.instanceMatrix.needsUpdate = true;
+      },
+      setGlow(v) {
+        glow = v;
+        const on = v > 0.01;
+        headMat.opacity = Math.min(1, v * 1.05);
+        tailMat.opacity = Math.min(1, v * 1.05);
+        beamMat.opacity = v * 0.78;
+        headMesh.visible = tailMesh.visible = beamMesh.visible = on;
+      },
+      dispose() {
+        for (const m of [headMesh, tailMesh, beamMesh]) { m.removeFromParent(); m.dispose(); }
+        dotGeo.dispose(); headMat.dispose(); tailMat.dispose();
+        beamGeo.dispose(); beamMat.dispose(); beamTex.dispose();
+      }
+    };
+  }
   function makeContactShadowBatch(T, parent) {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 64;
@@ -378,6 +500,24 @@
         this.cleanup.push(()=>this.signals.dispose());
         this.contactShadows=makeContactShadowBatch(this.context.three.THREE,this.object);
         this.cleanup.push(()=>this.contactShadows.dispose());
+        this.vehicleLights=makeVehicleLightsBatch(this.context.three.THREE,this.object);
+        this.cleanup.push(()=>this.vehicleLights.dispose());
+        const bulbs=this.object.getObjectByName('Park_streetlamp_bulbs');
+        const lampPos=bulbs?.userData?.lamp_positions?JSON.parse(bulbs.userData.lamp_positions):[];
+        this.lampPools=makeLampPoolBatch(this.context.three.THREE,this.object,lampPos);
+        this.cleanup.push(()=>this.lampPools.dispose());
+        this.lightNodes={
+          bulbs,
+          arcade:this.object.getObjectByName('Arcade_warm_recessed_lights'),
+          theatreGlow:this.object.getObjectByName('National_Taichung_Theatre_lobby_glow'),
+          shopInsets:this.object.getObjectByName('Frontage_door_and_display_insets'),
+          treeShade:this.object.getObjectByName('Park_dappled_shade_decals'),
+          winEarly:this.object.getObjectByName('Frontage_night_windows_early'),
+          winMid:this.object.getObjectByName('Frontage_night_windows_mid'),
+          winLate:this.object.getObjectByName('Frontage_night_windows_late'),
+        };
+        if (this.pendingLighting) this.setLightingState(this.pendingLighting);
+        else this.setLightingState({ nightFactor: 0, lampGlow: 0, carLights: 0, shopGlow: 0.2, winEarly: 0, winMid: 0, winLate: 0 });
         this.walkers=[0,1,2].map(i=>({
           body:this.object.getObjectByName('Walker_'+i),
           legs:[0,1].map(j=>this.object.getObjectByName('Leg'+i+j)),
@@ -451,6 +591,14 @@
         this.contactShadows.put(carPose.x,.058,carPose.z,5.3,2.35,carPose.yaw);
         this.contactShadows.put(cabPose.x,.058,cabPose.z,5.2,2.30,cabPose.yaw);
         this.contactShadows.put(cross.lane,.058,cross.x,5.2,2.30,-Math.PI/2);
+      }
+      if (this.vehicleLights) {
+        this.vehicleLights.reset();
+        this.vehicleLights.addVehicle(busPose.x,busPose.z,busPose.yaw,5.55,0.92,0.88,14.0);
+        this.vehicleLights.addVehicle(carPose.x,carPose.z,carPose.yaw,2.28,0.68,0.66,10.5);
+        this.vehicleLights.addVehicle(cabPose.x,cabPose.z,cabPose.yaw,2.24,0.66,0.65,10.5);
+        this.vehicleLights.addVehicle(cross.lane,cross.x,-Math.PI/2,2.24,0.66,0.65,10.5);
+        this.vehicleLights.commit();
       }
       for(const [i,p] of this.walkers.entries()) {
         const time=t*(.93+.1*i)+[30,45,55][i], phase=wrap(time,250), reverse=phase>=125;
@@ -535,6 +683,39 @@
         return {type:'MultiPolygon',coordinates:rings};
       });
       return this.mask;
+    }
+    setLightingState(state) {
+      this.pendingLighting = state;
+      if (!this.lightNodes) return;
+      const { nightFactor = 0, lampGlow = 0, carLights = 0, shopGlow = 0, winEarly = 0, winMid = 0, winLate = 0 } = state;
+      const n = this.lightNodes;
+      const setEmissive = (obj, factor, maxIntensity = 1.4, hideOff = true) => {
+        if (!obj) return;
+        obj.visible = !hideOff || factor > 0.01;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (!m) continue;
+          if ('emissiveIntensity' in m) m.emissiveIntensity = factor * maxIntensity;
+          if (hideOff) { m.transparent = true; m.opacity = Math.min(1, factor); }
+        }
+      };
+      setEmissive(n.bulbs, lampGlow, 1.85, false);
+      setEmissive(n.arcade, 0.25 + shopGlow * 1.15, 1.25, false);
+      setEmissive(n.theatreGlow, 0.16 + shopGlow * 0.68, 0.85, false);
+      setEmissive(n.winEarly, winEarly, 1.35, true);
+      setEmissive(n.winMid, winMid, 1.35, true);
+      setEmissive(n.winLate, winLate, 1.35, true);
+      if (n.shopInsets?.material) {
+        const sm = n.shopInsets.material;
+        if (sm.map && !sm.emissiveMap) { sm.emissiveMap = sm.map; sm.emissive = new this.context.three.THREE.Color('#ffe2b0'); sm.needsUpdate = true; }
+        sm.emissiveIntensity = shopGlow * 0.72;
+      }
+      if (n.treeShade?.material) {
+        n.treeShade.visible = nightFactor < 0.85;
+        n.treeShade.material.opacity = Math.max(0, 1 - nightFactor * 1.25);
+      }
+      this.lampPools?.setGlow(lampGlow);
+      this.vehicleLights?.setGlow(carLights);
     }
     setReducedMotion(value) {this.reduced=!!value; this.wake();}
     setHeight(value) {

@@ -79,6 +79,45 @@
     });
     tex.wrapS=tex.wrapT=T.RepeatWrapping;return tex;
   }
+  function nightWindowsAtlas(T, phaseIdx) {
+    // Layered GeoTexture night window atlas: transparent wall spandrels + lit panes
+    // with varied color temperatures (2700K warm amber, 3400K soft warm, 4200K office white)
+    // and ~45% unlit rooms so districts glow organically rather than lighting up uniformly.
+    const palettes = [
+      ['#ffd27d', '#ffe7b3', '#d8ebff', '#ffbe66'],
+      ['#ffe2a6', '#ffd07a', '#cfe4ff', '#f7ca7c'],
+      ['#ffd78c', '#d5e9ff', '#ffca6e', '#ffe8be']
+    ];
+    const pal = palettes[phaseIdx % 3];
+    const tex = atlas(T, 512, 256, ctx => {
+      ctx.clearRect(0, 0, 512, 256);
+      for (let row = 0; row < 2; row++) {
+        for (let i = 0; i < 4; i++) {
+          const code = (phaseIdx * 7 + row * 5 + i * 3) % 11;
+          // Leave ~40% panes unlit for natural residential/office rhythm
+          if (code === 1 || code === 4 || code === 7 || code === 10) continue;
+          const x = 128 * i, y = 128 * row, width = i === 2 ? 93 : 85;
+          const col = pal[(phaseIdx + i + row * 2) % pal.length];
+          const grad = ctx.createLinearGradient(0, y + 22, 0, y + 98);
+          grad.addColorStop(0, col);
+          grad.addColorStop(0.75, col);
+          grad.addColorStop(1, '#e8a856');
+          ctx.fillStyle = grad;
+          ctx.globalAlpha = code % 2 === 0 ? 0.94 : 0.68;
+          ctx.fillRect(x + 18, y + 22, width - 2, 74);
+          // Subtle dark curtain / mullion bars over glowing glass
+          ctx.globalAlpha = 0.55;
+          ctx.fillStyle = '#1d2633';
+          ctx.fillRect(x + 15 + width / 2, y + 20, 3, 78);
+          ctx.fillRect(x + 17, y + 41, width, 2);
+          if (code % 3 === 0) ctx.fillRect(x + 18, y + 22, 18, 74);
+          ctx.globalAlpha = 1;
+        }
+      }
+    });
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    return tex;
+  }
   function signage(T) {
     return atlas(T,512,512,ctx=>{
       styles.forEach((style,i)=>{
@@ -146,11 +185,20 @@
         const material=options=>this.own(new T.MeshBasicMaterial(options));
         this.shellMat=material({vertexColors:true,side:T.DoubleSide});
         this.windowMat=material({vertexColors:true,side:T.DoubleSide,map:this.own(upperWindows(T))});
+        this.nightWindowMats=[0,1,2].map(idx=>material({
+          map:this.own(nightWindowsAtlas(T,idx)),transparent:true,opacity:0,depthWrite:false,
+          side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,toneMapped:false
+        }));
+        this.nightWindowMeshes=[[],[],[]];
         this.detailMat=material({color:0xffffff,vertexColors:true});
         this.signMat=material({map:this.own(signage(T)),vertexColors:true,side:T.DoubleSide});
         this.shopMat=material({color:'#687b76',vertexColors:true,side:T.DoubleSide});
         const glassAtlas=this.own(atlas(T,768,160,ctx=>glassReflections(ctx,null)));
         this.glassMat=material({map:glassAtlas,vertexColors:true,side:T.DoubleSide});
+        this.dayColor=new T.Color('#ffffff');
+        this.nightShellColor=new T.Color('#47566f');
+        this.nightGlassColor=new T.Color('#5a6d85');
+        this.nightShopColor=new T.Color('#ffe2b4');
         this.box=this.own(new T.BoxGeometry(1,1,1));
         this.arch=this.own(archGeometry(T));
         for(const geo of [this.box,this.arch]){
@@ -190,6 +238,7 @@
     geographic(p){return [this.origin[0]+p[0]/this.mLon,this.origin[1]+p[1]/this.mLat];}
     buildDistrict(district,seen){
       const solids=surface(),windows=surface();
+      const nightWins=[surface(),surface(),surface()];
       for(const b of district.buildings||[]){
         if(seen.has(b.id))continue;seen.add(b.id);
         if(b.sample){this.skippedSample++;continue;}
@@ -212,7 +261,7 @@
         const seed=hash(b.id);
         const style=b.type==='office'?(seed%2?4:5):b.type==='apartments'?(seed%2?1:6):seed%styles.length;
         const shellTop=roof-Math.min(.68,(roof-high)*.11);
-        this.buildShell(solids,windows,rings,triangles,shellTop,style,seed);
+        this.buildShell(solids,windows,nightWins[seed%3],rings,triangles,shellTop,style,seed);
         const front=this.frontage(b,outline,area,shellTop,style,seed);
         if(front){
           this.roofPlant(solids,front,roof);
@@ -227,8 +276,12 @@
         const mesh=surfaceMesh(this.T,s,material,name);
         if(mesh){this.large.add(mesh);this.own(mesh.geometry);}
       }
+      for(let pIdx=0;pIdx<3;pIdx++){
+        const mesh=surfaceMesh(this.T,nightWins[pIdx],this.nightWindowMats[pIdx],'District night windows phase '+pIdx);
+        if(mesh){mesh.visible=false;mesh.renderOrder=1;this.large.add(mesh);this.own(mesh.geometry);this.nightWindowMeshes[pIdx].push(mesh);}
+      }
     }
-    buildShell(solids,windows,rings,tris,roof,style,seed){
+    buildShell(solids,windows,nightWin,rings,tris,roof,style,seed){
       const wall=this.color(styles[style][1]),trim=this.color(styles[style][2]);
       const roofColor=this.color(['#c6c6ba','#c0bbae','#b8bdb5','#cec7b7','#abb7b3'][seed%5]);
       const first=solids.positions.length/3;
@@ -246,6 +299,12 @@
           if(roof-.38>z0){
             const count=Math.max(1,Math.round(len/3.2)),rows=Math.max(1,Math.round((roof-.38-z0)/3.05));
             quad(windows,pt(a,z0),pt(b,z0),pt(b,roof-.38),pt(a,roof-.38),wallTone,0,0,count/4,rows);
+            if(nightWin){
+              const nx=sign*vy/len*.04, ny=-sign*vx/len*.04;
+              const npt=(p,z)=>[p[0]+nx,p[1]+ny,z];
+              const uOff=(seed%4)*.25;
+              quad(nightWin,npt(a,z0),npt(b,z0),npt(b,roof-.38),npt(a,roof-.38),this.white,uOff,0,uOff+count/4,rows*.5);
+            }
           }
           quad(solids,pt(a,roof-.38),pt(b,roof-.38),pt(b,roof),pt(a,roof),trim);
         }
@@ -436,6 +495,26 @@
       const group=block.group;if(!group)return;group.removeFromParent();
       for(const mesh of group.children){if(mesh.isInstancedMesh)mesh.dispose();else mesh.geometry.dispose();}
       block.group=null;
+    }
+    setLightingState(state){
+      if(this.disposed||!state)return;
+      const {nightFactor=0,shopGlow=0,winEarly=0,winMid=0,winLate=0}=state;
+      // Darken daytime baked facades smoothly at dusk/night while illuminating staggered windows & shops
+      this.shellMat.color.copy(this.dayColor).lerp(this.nightShellColor,nightFactor*.88);
+      this.windowMat.color.copy(this.dayColor).lerp(this.nightShellColor,nightFactor*.90);
+      this.detailMat.color.copy(this.dayColor).lerp(this.nightShellColor,nightFactor*.82);
+      this.glassMat.color.copy(this.dayColor).lerp(this.nightGlassColor,nightFactor*.84);
+      if(this.shopMat.map){
+        this.shopMat.color.copy(this.dayColor).lerp(this.nightShopColor,shopGlow*.65);
+      }
+      this.signMat.color.copy(this.dayColor).lerp(this.nightShopColor,shopGlow*.45);
+      const phases=[winEarly,winMid,winLate];
+      for(let i=0;i<3;i++){
+        const v=phases[i];
+        this.nightWindowMats[i].opacity=Math.min(1,v*.96);
+        const on=v>.015;
+        for(const mesh of this.nightWindowMeshes[i])mesh.visible=on;
+      }
     }
     footprintMask(){return this.mask.coordinates.length?this.mask:null;}
     diagnostics(){

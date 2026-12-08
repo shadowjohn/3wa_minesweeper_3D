@@ -245,6 +245,26 @@
       }
     };
   }
+  const phaseButton = el('day-night-phase');
+  const cycleButton = el('day-night-cycle');
+  const syncDayNightUi = st => {
+    if (phaseButton) phaseButton.querySelector('strong').textContent = st.label;
+    if (cycleButton) pressed('day-night-cycle', !st.paused);
+  };
+  world.onDayNight = syncDayNightUi;
+  syncDayNightUi(world.getLightingState());
+  if (phaseButton) {
+    phaseButton.onclick = () => {
+      const st = world.stepDayNightPhase();
+      status('城市時段：' + st.label);
+    };
+  }
+  if (cycleButton) {
+    cycleButton.onclick = () => {
+      world.setCyclePaused(!world.dayCyclePaused);
+      status(world.dayCyclePaused ? '已暫停日夜循環' : '已恢復日夜循環');
+    };
+  }
   audioButton.onclick = async event => {
     sound.setEnabled(!sound.enabled);
     pressed('audio', sound.enabled);

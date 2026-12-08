@@ -448,6 +448,7 @@ tglow_obj.data.materials[0] = tglow_mat
 
 front = Mesh()
 arcade_lights = Mesh()
+night_windows = [Mesh(), Mesh(), Mesh()]  # 0: early, 1: mid, 2: late staggered lighting phases
 shop_glass = []
 upper_glass = []
 frontage_rings = []
@@ -515,6 +516,14 @@ def upper_pane(x,y,z,w,h,tile):
     u=tile/4
     upper_glass.append(([(x-w/2,y,z),(x+w/2,y,z),(x+w/2,y,z+h),(x-w/2,y,z+h)],
                         [(u+.003,.005),(u+.247,.005),(u+.247,.995),(u+.003,.995)]))
+    # Assign ~72% of upper-floor windows into 3 staggered night-lighting phases (early/mid/late)
+    # with distinct realistic color temperatures (2700K warm amber, 3400K soft warm, 4200K office white).
+    h_idx = abs(int(round(x * 7.3)) * 31 + int(round(z * 11.7)) * 17 + tile * 13)
+    if (h_idx % 10) < 7:
+        phase = h_idx % 3
+        col = ("ffd384", "ffe9bc", "d9ebff")[(h_idx // 3) % 3]
+        pad_w, pad_h = w * .90, h * .86
+        night_windows[phase].box(x, y - .014, z + h * .07, pad_w, .022, pad_h, col)
 
 def sign_type(label,x,y,z,w,h,color,font=None):
     curve=bpy.data.curves.new("Letter shapes","FONT")
@@ -737,6 +746,18 @@ alights_mat.node_tree.links.new(al_vc.outputs["Color"], al_bsdf.inputs["Emission
 al_bsdf.inputs["Emission Strength"].default_value = .95
 alights_obj.data.materials[0] = alights_mat
 
+# 3 staggered night-window meshes controlled independently by the single day/night timeline
+for phase_idx, phase_name in enumerate(("early", "mid", "late")):
+    nw_obj = night_windows[phase_idx].finish(f"Frontage_night_windows_{phase_name}")
+    nw_mat = solid.copy()
+    nw_mat.name = f"Frontage night windows ({phase_name})"
+    nw_bsdf = nw_mat.node_tree.nodes.get("Principled BSDF")
+    nw_vc = next(node for node in nw_mat.node_tree.nodes if node.type == "VERTEX_COLOR")
+    nw_mat.node_tree.links.new(nw_vc.outputs["Color"], nw_bsdf.inputs["Emission Color"])
+    nw_bsdf.inputs["Emission Strength"].default_value = 1.15
+    nw_mat.surface_render_method = "BLENDED"
+    nw_obj.data.materials[0] = nw_mat
+
 park=Mesh()
 park_foliage_smooth=Mesh()
 canopies=[]
@@ -793,12 +814,17 @@ for x in range(-78,60,9):
         for dx in (-.67,.67):
             park.box(x+dx,-13.1,.16,.13,.45,.42,"595f56")
         park.box(x,-13.35,.8,1.86,.09,.29,"a17b51")
+lamp_bulbs = Mesh()
+lamp_positions = []
 for x in range(-72,91,26):
     for y in (-8.6,8.75):
         park.pole((x,y,.16),(x,y,6.0),.10,"686e66",.072)
         sign=1 if y<0 else -1
         park.pole((x,y,5.77),(x,y+sign*1.36,6.12),.068,"828780",.05)
         park.box(x,y+sign*1.36,6.02,.4,.69,.13,"565e5c")
+        # Emissive underside luminaire diffuser for dusk/night fade-in
+        lamp_bulbs.box(x,y+sign*1.36,5.96,.34,.60,.07,"ffe0a3")
+        lamp_positions.append([round(x,2), round(y+sign*1.36,2), 6.0])
 for x,half,through in JUNCTIONS:
     for sign in (-1,1):
         y=sign*8.7
@@ -807,6 +833,15 @@ for x,half,through in JUNCTIONS:
         park.box(x+sign*6,sign*3.45,4.91,.37,1.16,.53,"3e4847")
 items=park.finish("Park_trees_benches_lamps_and_signals")
 items["crowns"]=json.dumps([[c[0],c[1],c[2]] for c in canopies],separators=(",",":"))
+bulbs_obj=lamp_bulbs.finish("Park_streetlamp_bulbs")
+bulbs_obj["lamp_positions"]=json.dumps(lamp_positions,separators=(",",":"))
+bulbs_mat=solid.copy()
+bulbs_mat.name="Warm streetlamp luminaires"
+bl_bsdf=bulbs_mat.node_tree.nodes.get("Principled BSDF")
+bl_vc=next(node for node in bulbs_mat.node_tree.nodes if node.type=="VERTEX_COLOR")
+bulbs_mat.node_tree.links.new(bl_vc.outputs["Color"],bl_bsdf.inputs["Emission Color"])
+bl_bsdf.inputs["Emission Strength"].default_value=1.45
+bulbs_obj.data.materials[0]=bulbs_mat
 canopy_obj=park_foliage_smooth.finish("Park_tree_canopies_smooth",smooth=True)
 canopy_mat=solid.copy()
 canopy_mat.name="Sunlit park camphor crowns"

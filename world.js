@@ -5,6 +5,105 @@
   const center = [(bounds.west+bounds.east)/2,(bounds.south+bounds.north)/2];
   const imagery = 'https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}';
   const clamp = (value,min,max) => Math.max(min,Math.min(max,value));
+  const lerp = (a,b,t) => a+(b-a)*t;
+  const smoothstep = (e0,e1,x) => { const t=clamp((x-e0)/(e1-e0),0,1); return t*t*(3-2*t); };
+  const hexToRgb = h => [parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];
+  const lerpColor = (c1,c2,t) => {
+    const a=hexToRgb(c1), b=hexToRgb(c2);
+    const toHex = v => Math.round(clamp(v,0,255)).toString(16).padStart(2,'0');
+    return '#'+toHex(lerp(a[0],b[0],t))+toHex(lerp(a[1],b[1],t))+toHex(lerp(a[2],b[2],t));
+  };
+  // Continuous 24h Taipei (+08:00) day-night keyframes (cyclic 0.0 == 24.0, zero hard cuts).
+  const DAY_NIGHT_KEYS = [
+    { h: 0.0,  sky:'#0c172b', hor:'#1c2b45', fog:'#16243a', amb:0.56, pMax:0.42, pSat:-0.26, night:1.00 },
+    { h: 4.8,  sky:'#12203a', hor:'#2a3c5c', fog:'#23334e', amb:0.64, pMax:0.48, pSat:-0.22, night:0.94 },
+    { h: 6.1,  sky:'#4f6b9a', hor:'#e8ab84', fog:'#c79982', amb:1.28, pMax:0.78, pSat:-0.08, night:0.46 },
+    { h: 7.8,  sky:'#7aaad6', hor:'#d8dfe3', fog:'#bfcdd8', amb:1.88, pMax:0.97, pSat:-0.08, night:0.04 },
+    { h: 12.5, sky:'#7fb0dc', hor:'#dce3e7', fog:'#c5d2dc', amb:2.12, pMax:1.00, pSat:-0.08, night:0.00 },
+    { h: 15.63,sky:'#86b4da', hor:'#d9e1e5', fog:'#c4d0da', amb:2.05, pMax:1.00, pSat:-0.08, night:0.00 },
+    { h: 17.85,sky:'#465f8c', hor:'#ea9d62', fog:'#c48d6f', amb:1.26, pMax:0.74, pSat:-0.05, night:0.56 },
+    { h: 18.8, sky:'#1b2c4c', hor:'#475273', fog:'#354361', amb:0.78, pMax:0.52, pSat:-0.20, night:0.88 },
+    { h: 21.5, sky:'#0c172b', hor:'#1c2b45', fog:'#16243a', amb:0.58, pMax:0.42, pSat:-0.26, night:1.00 },
+    { h: 24.0, sky:'#0c172b', hor:'#1c2b45', fog:'#16243a', amb:0.56, pMax:0.42, pSat:-0.26, night:1.00 }
+  ];
+  function parseHourParam(params) {
+    if (!params) return null;
+    if (params.has('hour')) {
+      const v = parseFloat(params.get('hour'));
+      if (Number.isFinite(v)) return ((v % 24) + 24) % 24;
+    }
+    if (params.has('time')) {
+      const m = /^(\d{1,2}):(\d{2})$/.exec(params.get('time') || '');
+      if (m) return (((+m[1]) + (+m[2]) / 60) % 24 + 24) % 24;
+    }
+    return null;
+  }
+  function formatHourLabel(hour) {
+    const h = ((hour % 24) + 24) % 24;
+    const hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+    const clock = String(hh).padStart(2,'0') + ':' + String(mm).padStart(2,'0');
+    const phase = (h >= 5.2 && h < 7.2) ? '日出' : (h >= 7.2 && h < 16.9) ? '日間' : (h >= 16.9 && h < 18.9) ? '黃昏' : '夜晚';
+    return { clock, phase, label: clock + ' ' + phase };
+  }
+  function formatIsoTaipei(hour) {
+    const h = ((hour % 24) + 24) % 24;
+    const hh = Math.floor(h), mm = Math.floor((h - hh) * 60), ss = Math.floor(((h - hh) * 60 - mm) * 60);
+    return `2026-12-08T${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}:${String(ss).padStart(2,'0')}+08:00`;
+  }
+  function nightEnvelope(h, riseStart, riseEnd, fallStart, fallEnd) {
+    // Smooth periodic curve that ramps 0->1 around dusk (riseStart..riseEnd)
+    // and ramps 1->0 around dawn (fallStart..fallEnd).
+    if (h >= riseStart && h <= riseEnd) return smoothstep(riseStart, riseEnd, h);
+    if (h > riseEnd || h < fallStart) return 1;
+    if (h >= fallStart && h <= fallEnd) return 1 - smoothstep(fallStart, fallEnd, h);
+    return 0;
+  }
+  function computeDayNight(hour) {
+    const h = ((hour % 24) + 24) % 24;
+    let a = DAY_NIGHT_KEYS[0], b = DAY_NIGHT_KEYS[DAY_NIGHT_KEYS.length - 1];
+    for (let i = 0; i < DAY_NIGHT_KEYS.length - 1; i++) {
+      if (h >= DAY_NIGHT_KEYS[i].h && h <= DAY_NIGHT_KEYS[i + 1].h) {
+        a = DAY_NIGHT_KEYS[i]; b = DAY_NIGHT_KEYS[i + 1]; break;
+      }
+    }
+    const span = Math.max(1e-5, b.h - a.h);
+    const t = smoothstep(0, 1, (h - a.h) / span);
+    const nightFactor = lerp(a.night, b.night, t);
+    // 4 staggered city lighting layers (never turning on simultaneously!)
+    const lampGlow = nightEnvelope(h, 17.15, 18.35, 5.65, 6.75);
+    const carLights = nightEnvelope(h, 17.05, 18.00, 5.75, 6.80);
+    // Shops open early at dusk, dim slightly in deep late night (01:00-04:30), turn off after sunrise
+    const shopBase = nightEnvelope(h, 16.85, 17.80, 5.60, 6.70);
+    const lateDim = (h >= 0.5 && h <= 4.8) ? 0.52 : 1.0;
+    const shopGlow = shopBase * lateDim;
+    // Staggered floor window phases (early office/family -> mid residential -> late night / dawn)
+    const winEarlyRaw = nightEnvelope(h, 17.05, 18.10, 5.35, 6.30);
+    const winEarlyLateFade = (h >= 22.0) ? (1 - 0.65 * smoothstep(22.0, 23.8, h)) : (h < 5.35 ? 0.35 : 1.0);
+    const winEarly = winEarlyRaw * winEarlyLateFade;
+    const winMidRaw = nightEnvelope(h, 17.65, 18.85, 5.75, 6.60);
+    const winMidLateFade = (h >= 23.2) ? (1 - 0.55 * smoothstep(23.2, 24.0, h)) : (h < 5.0 ? 0.45 : 1.0);
+    const winMid = winMidRaw * winMidLateFade;
+    const winLate = nightEnvelope(h, 18.35, 19.55, 5.95, 6.90);
+    const meta = formatHourLabel(h);
+    return {
+      hour: h,
+      isoTime: formatIsoTaipei(h),
+      ...meta,
+      skyColor: lerpColor(a.sky, b.sky, t),
+      horizonColor: lerpColor(a.hor, b.hor, t),
+      fogColor: lerpColor(a.fog, b.fog, t),
+      ambientIntensity: +lerp(a.amb, b.amb, t).toFixed(3),
+      photoMax: +lerp(a.pMax, b.pMax, t).toFixed(3),
+      photoSat: +lerp(a.pSat, b.pSat, t).toFixed(3),
+      nightFactor: +nightFactor.toFixed(3),
+      lampGlow: +lampGlow.toFixed(3),
+      carLights: +carLights.toFixed(3),
+      shopGlow: +shopGlow.toFixed(3),
+      winEarly: +winEarly.toFixed(3),
+      winMid: +winMid.toFixed(3),
+      winLate: +winLate.toFixed(3),
+    };
+  }
   const rad = degrees => degrees * Math.PI / 180;
   const metresLatitude = 6378137 * Math.PI / 180;
   const metresLongitude = metresLatitude * Math.cos(rad(center[1]));
@@ -58,6 +157,18 @@
       this.streetZoomOut=false;this.streetZoomInput=false;
       this.streetViews=streetShots.slice();
       this.reference=window.MineTerrain;
+      const urlParams=typeof location!=='undefined'?new URLSearchParams(location.search):null;
+      const fixedHour=parseHourParam(urlParams);
+      this.dayHour=fixedHour??15.633; // Default starts at bright afternoon 15:38 (+08:00)
+      const cycSec=parseFloat(urlParams?.get('cycleSeconds')||'');
+      this.dayCycleSeconds=Number.isFinite(cycSec)&&cycSec>=10?cycSec:96;
+      const pauseParam=urlParams?.get('pauseCycle');
+      this.dayCyclePaused=pauseParam!==null?(pauseParam!=='0'&&pauseParam!=='false'):(fixedHour!==null);
+      this.dayLastTick=0; this.dayLastEnvHour=-999;
+      this.lightingState=computeDayNight(this.dayHour);
+      this.onDayNight=null;
+      this.onVisibility=()=>{ this.dayLastTick=0; };
+      document.addEventListener('visibilitychange',this.onVisibility);
       this.bindInput();
       this.observer=new ResizeObserver(()=>this.resize());
       this.observer.observe(this.el);
@@ -98,17 +209,18 @@
         this.map.doubleClickZoom.disable();
         this.map.keyboard.disable();
         this.map.once('webglcontextlost',()=>this.message('地圖繪圖暫停，請重新載入恢復地圖','warning'));
-        this.e8.setEnvironment({time:'2026-12-08T15:38:00+08:00',lighting:{ambientIntensity:2.05}});
         this.e8.setTerrain({tiles:[this.reference.terrainUrl],encoding:'mapbox',tileSize:256,minzoom:10,maxzoom:14,exaggeration:1});
-        this.map.setSky({'sky-color':'#86b4da','horizon-color':'#d9e1e5','fog-color':'#c4d0da','sky-horizon-blend':.40,'horizon-fog-blend':.38,'fog-ground-blend':.82});
         this.map.addSource('aerial',{type:'raster',tiles:[imagery],tileSize:256,minzoom:0,maxzoom:19,attribution:'影像來源：內政部國土測繪中心'});
         const before=this.map.getLayer('map_scene_layer')?'map_scene_layer':undefined;
-        this.map.addLayer({id:'photo',type:'raster',source:'aerial',paint:{'raster-saturation':-.08,'raster-contrast':-.03,'raster-brightness-min':.045,'raster-fade-duration':150}},before);
+        this.map.addLayer({id:'photo',type:'raster',source:'aerial',paint:{'raster-saturation':-.08,'raster-contrast':-.03,'raster-brightness-min':.045,'raster-brightness-max':1,'raster-fade-duration':150}},before);
         this.map.addSource('openmaptiles',{type:'vector',url:'https://tiles.openfreemap.org/planet'});
         this.map.setCenterClampedToGround(false);
         this.nativeBoard=new window.MineNativeBoard(this.e8,{bounds,groundAltitude:this.reference.height});
         if(this.board)this.nativeBoard.setBoard(this.board,{reducedMotion:this.reduced});
         this.installBuildings(before);
+        this.applyDayNight(true);
+        this.dayNightFrame=()=>this.tickDayNight();
+        this.e8.getNativeContext().three.on('preRender',this.dayNightFrame);
         this.lastZoom=this.map.getZoom();
         this.map.on('move',()=>this.updateBoardFade());
         this.map.on('zoom',event=>this.trackStreetZoom(event));
@@ -121,8 +233,10 @@
           if(this.alive&&level==='warning')this.message(text,level);
         }});
         this.cityStreet.setReducedMotion(!!this.pauseStreet);
+        this.cityStreet.setLightingState?.(this.lightingState);
         this.cityStreet.ready.then(async available=>{
           if(!available||!this.alive)return;
+          this.cityStreet.setLightingState?.(this.lightingState);
           const mask=await this.cityStreet.footprintMask?.();
           if(mask&&this.alive){this.streetMask=mask;this.updateBuildingFilters();}
         }).catch(error=>console.warn('Street building mask:',error.message));
@@ -151,6 +265,7 @@
       if(!data.length)return false;
       try {
         this.districtBuildings=new window.MineDistrictBuildings(this.e8,data,{groundAltitude:this.ground});
+        this.districtBuildings.setLightingState?.(this.lightingState);
         this.districtMask=this.districtBuildings.footprintMask();
         if(this.districtMask?.coordinates?.length)this.updateBuildingFilters();
       }catch(error){
@@ -161,6 +276,7 @@
       try {
         this.districtStreets=new window.E8DistrictStreets(this.e8,{data,street:this.cityStreet,reduced:!!this.pauseStreet});
         await this.districtStreets.ready;
+        this.districtStreets.setLightingState?.(this.lightingState);
       }catch(error){
         this.districtStreets?.destroy();
         this.districtStreets=null;
@@ -524,9 +640,85 @@
         e.preventDefault();e.stopPropagation();this.request();
       });
     }
+    setTimeOfDay(hour, { pause } = {}) {
+      if (!Number.isFinite(hour)) return this.lightingState;
+      this.dayHour = ((hour % 24) + 24) % 24;
+      if (pause !== undefined) this.dayCyclePaused = !!pause;
+      this.dayLastTick = 0;
+      this.applyDayNight(true);
+      this.map?.triggerRepaint();
+      return this.lightingState;
+    }
+    getTimeOfDay() { return this.dayHour; }
+    getLightingState() { return { ...this.lightingState, paused: this.dayCyclePaused, cycleSeconds: this.dayCycleSeconds }; }
+    setCyclePaused(paused) {
+      this.dayCyclePaused = !!paused;
+      this.dayLastTick = 0;
+      this.onDayNight?.(this.getLightingState());
+      this.map?.triggerRepaint();
+    }
+    stepDayNightPhase() {
+      const stops = [15.63, 17.85, 21.5, 6.1];
+      const next = stops.find(h => h > this.dayHour + 0.35) ?? stops[0];
+      return this.setTimeOfDay(next);
+    }
+    tickDayNight() {
+      if (!this.alive || !this.map || this.dayCyclePaused || document.hidden) {
+        this.dayLastTick = 0;
+        return;
+      }
+      const now = performance.now();
+      if (this.dayLastTick) {
+        // Clamp dt so returning from a suspended tab never jumps or flickers
+        const dt = Math.min((now - this.dayLastTick) / 1000, 0.25);
+        this.dayHour = (this.dayHour + (dt / this.dayCycleSeconds) * 24) % 24;
+        this.applyDayNight(false);
+      }
+      this.dayLastTick = now;
+      this.map.triggerRepaint();
+    }
+    applyDayNight(forceEnv = false) {
+      if (!this.map) return;
+      const st = this.lightingState = computeDayNight(this.dayHour);
+      const envDelta = Math.abs(this.dayHour - this.dayLastEnvHour);
+      if (forceEnv || envDelta >= 0.055 || envDelta > 12) {
+        this.dayLastEnvHour = this.dayHour;
+        try {
+          this.e8.setEnvironment({ time: st.isoTime, lighting: { ambientIntensity: st.ambientIntensity } });
+        } catch {}
+      }
+      try {
+        this.map.setSky({
+          'sky-color': st.skyColor,
+          'horizon-color': st.horizonColor,
+          'fog-color': st.fogColor,
+          'sky-horizon-blend': 0.40,
+          'horizon-fog-blend': 0.38,
+          'fog-ground-blend': 0.82
+        });
+        if (this.map.getLayer('photo')) {
+          this.map.setPaintProperty('photo', 'raster-brightness-max', st.photoMax);
+          this.map.setPaintProperty('photo', 'raster-saturation', st.photoSat);
+        }
+        const bLow = lerpColor('#d4cbb6', '#2e3a4e', st.nightFactor * 0.88);
+        const bMid = lerpColor('#cbd0c7', '#273448', st.nightFactor * 0.88);
+        const bHigh = lerpColor('#a9c0c6', '#202d42', st.nightFactor * 0.88);
+        const bExpr = ['interpolate',['linear'],['coalesce',['get','render_height'],8],4,bLow,45,bMid,120,bHigh];
+        for (const id of ['mine-buildings','mine-low-buildings']) {
+          if (this.map.getLayer(id)) this.map.setPaintProperty(id, 'fill-extrusion-color', bExpr);
+        }
+      } catch {}
+      this.nativeBoard?.setNightFactor?.(st.nightFactor);
+      this.cityStreet?.setLightingState?.(st);
+      this.districtBuildings?.setLightingState?.(st);
+      this.districtStreets?.setLightingState?.(st);
+      this.onDayNight?.(this.getLightingState());
+    }
     destroy(){
       if(!this.alive)return;
       this.alive=false;this.input.abort();this.observer.disconnect();clearTimeout(this.hold);
+      document.removeEventListener('visibilitychange',this.onVisibility);
+      if(this.dayNightFrame)try{this.e8?.getNativeContext()?.three?.off('preRender',this.dayNightFrame);}catch{}
       this.districtStreets?.destroy();this.districtBuildings?.dispose();
       this.cityStreet?.destroy();this.nativeBoard?.dispose();this.e8?.destroy();
       this.host.remove();this.credit.remove();

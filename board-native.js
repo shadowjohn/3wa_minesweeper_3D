@@ -197,6 +197,25 @@
       mat.opacity=style.opacity*this.fade;
       if(mat.uniforms?.boardFade)mat.uniforms.boardFade.value=this.fade;
     }
+    setNightFactor(value){
+      const n=clamp(Number(value)||0,0,1);
+      if(Math.abs(n-(this.nightFactor||0))<.015)return;
+      this.nightFactor=n;
+      // Gently boost grid seam, rim and numeral contrast at night so cells, roads and numbers stay crisp.
+      if(this.seams?.material){
+        this.seams.material.userData.boardStyle.opacity=.63+.22*n;
+        this.fadeMaterial(this.seams.material);
+      }
+      if(this.frameRim?.material){
+        this.frameRim.material.userData.boardStyle.opacity=.91+.08*n;
+        this.fadeMaterial(this.frameRim.material);
+      }
+      if(this.floorBatch?.material){
+        this.floorBatch.material.userData.boardStyle.opacity=.15+.06*n;
+        this.fadeMaterial(this.floorBatch.material);
+      }
+      this.request();
+    }
     setFade(value){
       if(!Number.isFinite(value))return;
       const factor=clamp(value,0,1);

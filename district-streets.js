@@ -483,7 +483,32 @@
       crown.computeVertexNormals();this.batch('canopies',crown,mat('#ffffff'),220);
       this.batch('posts',vertical(new T.CylinderGeometry(.075,.135,1,7)),mat('#657069',.65),120);
       this.batch('arms',new T.BoxGeometry(1,1,1),mat('#657069',.65),120);
-      this.batch('lanterns',new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial({color:'#f0e3c0'}),120);
+      this.batch('lanterns',new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial({color:'#e5dcc2',toneMapped:false}),120);
+      // Warm amber streetlamp pools & moving vehicle headlights / taillights / cones (shared day-night timeline)
+      const pc=document.createElement('canvas');pc.width=pc.height=64;
+      const pctx=pc.getContext('2d');
+      const pg=pctx.createRadialGradient(32,32,2,32,32,31);
+      pg.addColorStop(0,'rgba(255,214,142,0.58)');pg.addColorStop(0.5,'rgba(255,192,102,0.28)');pg.addColorStop(1,'rgba(245,170,80,0)');
+      pctx.fillStyle=pg;pctx.fillRect(0,0,64,64);
+      this.lampPoolTex=new T.CanvasTexture(pc);
+      const poolMat=new T.MeshBasicMaterial({map:this.lampPoolTex,transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending,polygonOffset:true,polygonOffsetFactor:-3});
+      const poolMesh=this.batch('lamp-pools',new T.PlaneGeometry(1,1),poolMat,120);
+      poolMesh.renderOrder=2;poolMesh.visible=false;
+      const dotGeo=new T.BoxGeometry(.22,.34,.18);
+      const hlMesh=this.batch('car-headlights',dotGeo,new T.MeshBasicMaterial({color:'#fff4d4',transparent:true,opacity:0,depthWrite:false,toneMapped:false}),140);
+      const tlMesh=this.batch('car-taillights',dotGeo.clone(),new T.MeshBasicMaterial({color:'#ff3428',transparent:true,opacity:0,depthWrite:false,toneMapped:false}),140);
+      hlMesh.renderOrder=3;tlMesh.renderOrder=3;hlMesh.visible=false;tlMesh.visible=false;
+      const bc=document.createElement('canvas');bc.width=bc.height=64;
+      const bctx=bc.getContext('2d');
+      const bg=bctx.createRadialGradient(8,32,2,34,32,32);
+      bg.addColorStop(0,'rgba(255,244,210,0.52)');bg.addColorStop(0.55,'rgba(255,232,175,0.20)');bg.addColorStop(1,'rgba(255,220,150,0)');
+      bctx.fillStyle=bg;bctx.beginPath();bctx.moveTo(4,24);bctx.lineTo(62,6);bctx.lineTo(62,58);bctx.lineTo(4,40);bctx.closePath();bctx.fill();
+      this.beamTex=new T.CanvasTexture(bc);
+      const beamGeo=new T.PlaneGeometry(1,1);beamGeo.translate(.5,0,0);
+      const bmMesh=this.batch('car-beams',beamGeo,new T.MeshBasicMaterial({map:this.beamTex,transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending,polygonOffset:true,polygonOffsetFactor:-3}),70);
+      bmMesh.renderOrder=2;bmMesh.visible=false;
+      this.lanternDayColor=new T.Color('#d8d4c4');this.lanternNightColor=new T.Color('#ffe09e');
+      this.lightingState={nightFactor:0,lampGlow:0,carLights:0};
       this.batch('signal-posts',vertical(new T.CylinderGeometry(.075,.12,1,7)),mat('#68736b',.66),60);
       this.batch('signal-arms',new T.BoxGeometry(1,1,1),mat('#626b64',.66),60);
       this.batch('signal-housings',new T.BoxGeometry(1,1,1),mat('#323c3a',.68),60);
@@ -547,7 +572,7 @@
     drawFurniture(eye){
       const b=this.batches,near=this.leafParts||[];
       for(const t of this.surfaceChunks||[])t.mesh.visible=eye.z>=16.6&&(t.x-eye.x)**2+(t.y-eye.y)**2<((eye.mobile?285:355)+(t.extra||0))**2;
-      const keys=['trunks','canopies','posts','arms','lanterns','canopy-shadows','signal-posts','signal-arms','signal-housings',...near.map(m=>m.name.slice(9))];
+      const keys=['trunks','canopies','posts','arms','lanterns','lamp-pools','canopy-shadows','signal-posts','signal-arms','signal-housings',...near.map(m=>m.name.slice(9))];
       this.clear(keys);
       const radius=eye.z<16?1030:eye.z<18?520:255;
       for(const {p,d} of this.nearest(this.trees,eye,eye.mobile?108:196,radius)){
@@ -571,9 +596,11 @@
       for(const {p} of this.nearest(this.lamps,eye,eye.mobile?52:92,radius)){
         const z=this.heightAt(p.x,p.y,p.z);
         const h=Math.max(3.1,Math.min(7.4+rand(p.seed)*.65,96-z)),cs=Math.cos(p.angle),sn=Math.sin(p.angle);
+        const lx=p.x+cs*1.58,ly=p.y+sn*1.58;
         this.addInstance(b.posts,p.x,p.y,z+h/2,p.angle,1,1,h);
         this.addInstance(b.arms,p.x+cs*.77,p.y+sn*.77,z+h-.10,p.angle,1.68,.10,.12);
-        this.addInstance(b.lanterns,p.x+cs*1.58,p.y+sn*1.58,z+h-.18,p.angle,.85,.34,.13);
+        this.addInstance(b.lanterns,lx,ly,z+h-.18,p.angle,.85,.34,.13);
+        this.addInstance(b['lamp-pools'],lx,ly,this.heightAt(lx,ly,z)+.26,0,10.5,10.5,1);
       }
       this.visibleSignals=this.nearest(this.approaches,eye,eye.mobile?28:52,radius).map(v=>v.p);
       for(const h of this.visibleSignals){
@@ -680,12 +707,19 @@
         stride:(s<=n||back&&s<=2*n+pause)?Math.sin(s*5.7)*.43:0,w};
     }
     drawActors(eye){
-      const b=this.batches,keys=['cars','buses','walkers','legs0','legs1','arms0','arms1'];this.clear(keys);
+      const b=this.batches,keys=['cars','buses','car-headlights','car-taillights','car-beams','walkers','legs0','legs1','arms0','arms1'];this.clear(keys);
       const radius=eye.z<16?1000:eye.z<18?500:250;
       const cars=this.traffic.filter(v=>!v.terminal).map(v=>this.carPose(v)).filter(p=>!occupiedBySample(p.x,p.y));
       for(const {p} of this.nearest(cars,eye,eye.mobile?27:53,radius)){
         const vehicle=p.v.bus?b.buses:b.cars,z=this.heightAt(p.x,p.y,p.z)+.17;
         this.addInstance(vehicle,p.x,p.y,z,p.angle,1,1,1,p.v.bus?null:this.carColors[Math.floor(rand(p.v.seed+17)*7)]);
+        const halfL=p.v.bus?5.55:2.25, halfW=p.v.bus?.92:.66, hZ=p.v.bus?.86:.64;
+        const fx=Math.cos(p.angle),fy=Math.sin(p.angle),rx=-fy,ry=fx;
+        for(const side of [-1,1]){
+          this.addInstance(b['car-headlights'],p.x+fx*halfL+rx*halfW*side,p.y+fy*halfL+ry*halfW*side,z+hZ,p.angle,1,1,1);
+          this.addInstance(b['car-taillights'],p.x-fx*halfL+rx*halfW*side,p.y-fy*halfL+ry*halfW*side,z+hZ,p.angle,1,1,1);
+        }
+        this.addInstance(b['car-beams'],p.x+fx*(halfL-.1),p.y+fy*(halfL-.1),z+.12,p.angle,p.v.bus?12.5:9.5,halfW*4.2,1);
       }
       const people=this.people.map(v=>this.walkerPose(v)).filter(p=>!occupiedBySample(p.x,p.y));
       for(const {p} of this.nearest(people,eye,eye.mobile?25:50,radius*.82)){
@@ -723,10 +757,25 @@
       if(animate)this.map.triggerRepaint();
     }
     setReducedMotion(value){if(this.reduced!==!!value){this.reduced=!!value;this.refresh();}}
+    setLightingState(state){
+      if(this.disposed||!state)return;
+      this.lightingState=state;
+      const {nightFactor=0,lampGlow=0,carLights=0}=state;
+      const shade=this.batches['canopy-shadows'];
+      if(shade)shade.material.opacity=Math.max(.04,.43*(1-nightFactor*.85));
+      const lanterns=this.batches.lanterns;
+      if(lanterns&&this.lanternDayColor)lanterns.material.color.copy(this.lanternDayColor).lerp(this.lanternNightColor,lampGlow);
+      const pools=this.batches['lamp-pools'];
+      if(pools){pools.material.opacity=lampGlow*.85;pools.visible=lampGlow>.015;}
+      const hl=this.batches['car-headlights'],tl=this.batches['car-taillights'],bm=this.batches['car-beams'];
+      const carsOn=carLights>.015;
+      if(hl){hl.material.opacity=Math.min(1,carLights*1.05);hl.visible=carsOn;}
+      if(tl){tl.material.opacity=Math.min(1,carLights*1.05);tl.visible=carsOn;}
+      if(bm){bm.material.opacity=carLights*.74;bm.visible=carsOn;}
+    }
     setTheme(value){
       this.theme=value;
-      const shade=this.batches['canopy-shadows'];
-      if(shade)shade.material.opacity=value==='night'?.16:.43;
+      this.setLightingState({nightFactor:value==='night'?1:0,lampGlow:value==='night'?1:0,carLights:value==='night'?1:0});
       this.refresh();
     }
     diagnostics(){
@@ -743,7 +792,7 @@
       document.removeEventListener('visibilitychange',this.refresh);this.e8.detachEvent('destroy',this.end);
       this.native.off('preRender',this.frame);this.root.removeFromParent();
       for(const m of Object.values(this.batches))m.dispose();
-      for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();this.shadowTex?.dispose();this.pavementTex?.dispose();
+      for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();this.shadowTex?.dispose();this.pavementTex?.dispose();this.lampPoolTex?.dispose();this.beamTex?.dispose();
       for(const id of this.layers.reverse())if(this.map.getLayer(id))this.map.removeLayer(id);
       for(const id of this.sources.reverse())if(this.map.getSource(id))this.map.removeSource(id);
       this.batches={};
