@@ -4,8 +4,8 @@
   const params = new URLSearchParams(location.search);
   const level = el('difficulty');
   if ([...level.options].some(o => o.value === params.get('difficulty'))) level.value = params.get('difficulty');
+  const beginnerHome = level.value === 'beginner' && !params.has('seed') && !params.has('anomaly');
   function useFirstOpeningShowcase() {
-    if (level.value !== 'beginner' || params.has('seed') || params.has('anomaly')) return false;
     const key = 'minesweeper-3d:opening-showcase-seen';
     try {
       if (localStorage.getItem(key)) return false;
@@ -15,7 +15,7 @@
       return false;
     }
   }
-  const homeOpening = useFirstOpeningShowcase();
+  const homeOpening = beginnerHome && useFirstOpeningShowcase();
   const seed = params.has('seed') ? params.get('seed').slice(0, 80) : undefined;
   const fxSeed = params.has('fxSeed') ? params.get('fxSeed').slice(0, 80) : undefined;
   let game = new MineGame(level.value, homeOpening ? 'E8-FX-4' : seed);
@@ -25,17 +25,16 @@
   let victoryRequested = false;
   let shakeEnabled = params.get('shake') !== '0' && params.get('shake') !== 'false';
   const shell = document.querySelector('.game-shell');
-  const requestedMotion = params.get('motion');
-  const motion = requestedMotion ?? (homeOpening ? 'full' : 'system');
+  const motion = params.get('motion') ?? 'full';
   const fullMotion = motion === 'full';
   const reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const isReducedMotion = () => motion === 'reduce' || (!fullMotion && !!reducedMotionQuery?.matches);
-  const staticVictory = requestedMotion === 'reduce';
+  const staticVictory = motion === 'reduce';
   const sound = new MineSound({ fxSeed });
   const victory = new MineVictoryFx(el('victory-fx'), () => {
     el('victory-skip').hidden = true;
   }, (kind, pan) => sound.firework(kind, pan));
-  const cascade = window.CascadeDirector ? new window.CascadeDirector({ fxSeed, firstAnomaly: homeOpening ? 'mage' : null }) : null;
+  const cascade = window.CascadeDirector ? new window.CascadeDirector({ fxSeed, firstAnomaly: beginnerHome ? 'mage' : null }) : null;
   // Install before the map's capture-phase input so even the first flip can sound.
   const primeSound = event => {
     if (!sound.enabled || sound.context?.state === 'running' || !event.isTrusted || event.composedPath().includes(el('audio'))) return;
