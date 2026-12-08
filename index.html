@@ -1,6 +1,12 @@
 <!doctype html>
 <html lang="zh-Hant-TW">
 <meta charset="utf-8">
+<script>
+  // Directory visits start the game. Explicit preview pages and scene bookmarks stay available.
+  if (location.pathname.endsWith('/') && !location.hash) {
+    location.replace('game.html' + location.search);
+  }
+</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <title>台中城市踩地雷 3D｜玩法與畫面預覽</title>

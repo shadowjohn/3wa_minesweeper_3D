@@ -12,8 +12,10 @@
   let sessionEnded = false, roundToken = 1, roundCount = 1, lastRestartMs = 0;
   let shakeEnabled = params.get('shake') !== '0' && params.get('shake') !== 'false';
   const shell = document.querySelector('.game-shell');
+  const fullMotion = params.get('motion') === 'full';
+  shell.classList.toggle('full-motion', fullMotion);
   const reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-  const isReducedMotion = () => !!(reducedMotionQuery?.matches);
+  const isReducedMotion = () => !fullMotion && !!reducedMotionQuery?.matches;
   const sound = new MineSound({ fxSeed });
   const cascade = window.CascadeDirector ? new window.CascadeDirector({ fxSeed }) : null;
   // Install before the map's capture-phase input so even the first flip can sound.
@@ -29,6 +31,7 @@
   const status = text => { el('status').textContent = text; };
   const pressed = (id, value) => el(id).setAttribute('aria-pressed', String(value));
   const world = new MineWorld(el('world'), {
+    fullMotion,
     onCell: (index, intent) => { if (!planar && !street) action(index, intent); },
     onStreetZoomOut: resetStreetControls,
     onCascadeEnd: ({ interrupted }) => {
@@ -116,7 +119,7 @@
     const change = game[move](index);
     const reduced = isReducedMotion();
     const casEvent = cascade ? cascade.evaluate(game, index, change) : null;
-    world.setBoard(game, {...change, reducedMotion: reduced, cascade: planar ? null : casEvent});
+    world.setBoard(game, {...change, reducedMotion: reduced, focusHit: !planar, cascade: planar ? null : casEvent});
     hud();
     if (move === 'mark' && oldMark !== game.cells[index].mark) {
       sound.mark(game.cells[index].mark);

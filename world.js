@@ -136,8 +136,9 @@
   const districtEnvelope={type:'Polygon',coordinates:[closedRing(bounds,.001)]};
 
   class MineWorld {
-    constructor(container,{onCell,onStatus,onStreetZoomOut,onBlastImpact,onCascadeEnd}={}) {
+    constructor(container,{onCell,onStatus,onStreetZoomOut,onBlastImpact,onCascadeEnd,fullMotion=false}={}) {
       this.el=typeof container==='string'?document.querySelector(container):container;
+      this.fullMotion=fullMotion;
       this.onCell=onCell;
       this.onStatus=onStatus;this.onStreetZoomOut=onStreetZoomOut;this.onBlastImpact=onBlastImpact;
       this.onCascadeEnd=onCascadeEnd;
@@ -387,6 +388,10 @@
           const now=performance.now();
           this.cityStreet?.triggerBlastReaction?.(hitLngLat,now);
           this.districtStreets?.triggerBlastReaction?.(hitLngLat,now);
+          if(event.focusHit && !this.streetActive){
+            const view=this.blastObliqueView(event.hit);
+            if(this.map.getZoom()<view.zoom-.65)this.travel(view,550);
+          }
         }
         this.onBlastImpact?.({index:event.hit,lngLat:hitLngLat,reduced:this.reduced});
       }
@@ -450,7 +455,7 @@
       else {
         // In MapLibre 5.24 easeTo interpolates camera center/zoom/angles;
         // terrain anchoring is separate. Pin it to the sampled datum throughout.
-        this.map.easeTo({...view,duration:ms,freezeElevation:true});
+        this.map.easeTo({...view,duration:ms,freezeElevation:true,essential:this.fullMotion});
       }
       return true;
     }
@@ -757,6 +762,7 @@
       };
     }
     skip(){
+      if(this.board?.status==='lost')this.map?.stop();
       this.interruptCascade({keepCamera:true,silent:true});
       this.nativeBoard?.skip();
       this.cityStreet?.clearBlastReaction?.();

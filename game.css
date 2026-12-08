@@ -142,9 +142,9 @@ svg use { pointer-events: none; }
   @keyframes blast-soft-jolt {
     40% { transform: translateX(2px); }
   }
-  .game-shell.is-blast-shake #world canvas,
-  .game-shell.is-blast-shake .mast,
-  .game-shell.is-blast-shake .telemetry {
+  .game-shell.is-blast-shake:not(.full-motion) #world canvas,
+  .game-shell.is-blast-shake:not(.full-motion) .mast,
+  .game-shell.is-blast-shake:not(.full-motion) .telemetry {
     animation: blast-soft-jolt 160ms ease-out;
   }
   .game-shell.is-blast-shake .telemetry,
