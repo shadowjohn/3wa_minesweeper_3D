@@ -58,7 +58,7 @@
   function triggerBlastUi(token) {
     clearBlastUi();
     if (token !== roundToken || !sessionEnded) return;
-    if (!shakeEnabled || isReducedMotion()) {
+    if (!shakeEnabled) {
       shell?.classList.add('is-blast-static');
       return;
     }
@@ -329,7 +329,7 @@
   }
   const shakeButton = el('shake-toggle');
   if (shakeButton) {
-    pressed('shake-toggle', shakeEnabled && !isReducedMotion());
+    pressed('shake-toggle', shakeEnabled);
     shakeButton.onclick = () => {
       shakeEnabled = !shakeEnabled;
       pressed('shake-toggle', shakeEnabled);

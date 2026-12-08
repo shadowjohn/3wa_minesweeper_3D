@@ -139,11 +139,13 @@ svg use { pointer-events: none; }
   box-shadow: 0 0 18px rgba(255, 142, 54, .28);
 }
 @media (prefers-reduced-motion: reduce) {
+  @keyframes blast-soft-jolt {
+    40% { transform: translateX(2px); }
+  }
   .game-shell.is-blast-shake #world canvas,
   .game-shell.is-blast-shake .mast,
   .game-shell.is-blast-shake .telemetry {
-    animation: none !important;
-    transform: none !important;
+    animation: blast-soft-jolt 160ms ease-out;
   }
   .game-shell.is-blast-shake .telemetry,
   .game-shell.is-blast-shake .mast {
