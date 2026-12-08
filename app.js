@@ -4,7 +4,18 @@
   const params = new URLSearchParams(location.search);
   const level = el('difficulty');
   if ([...level.options].some(o => o.value === params.get('difficulty'))) level.value = params.get('difficulty');
-  const homeOpening = level.value === 'beginner' && !params.has('seed') && !params.has('anomaly');
+  function useFirstOpeningShowcase() {
+    if (level.value !== 'beginner' || params.has('seed') || params.has('anomaly')) return false;
+    const key = 'minesweeper-3d:opening-showcase-seen';
+    try {
+      if (localStorage.getItem(key)) return false;
+      localStorage.setItem(key, '1');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const homeOpening = useFirstOpeningShowcase();
   const seed = params.has('seed') ? params.get('seed').slice(0, 80) : undefined;
   const fxSeed = params.has('fxSeed') ? params.get('fxSeed').slice(0, 80) : undefined;
   let game = new MineGame(level.value, homeOpening ? 'E8-FX-4' : seed);

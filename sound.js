@@ -223,7 +223,7 @@
       return this.voice(osc, osc, when, duration, volume, priority, attack, 0, null, pan);
     }
 
-    grain(when, pitch, tail, duration, volume, type = 'bandpass', q = 2.4, priority = 1, attack = 0.002, pan = 0) {
+    grain(when, pitch, tail, duration, volume, type = 'bandpass', q = 2.4, priority = 1, attack = 0.002, pan = 0, release = null) {
       const source = this.context.createBufferSource();
       source.buffer = this.noise;
       const filter = this.context.createBiquadFilter();
@@ -232,7 +232,7 @@
       filter.frequency.setValueAtTime(Math.max(40, pitch), when);
       filter.frequency.exponentialRampToValueAtTime(Math.max(40, tail), when + duration);
       source.connect(filter);
-      return this.voice(source, filter, when, duration, volume, priority, attack, 0, null, pan);
+      return this.voice(source, filter, when, duration, volume, priority, attack, 0, release, pan);
     }
 
     // Crisp tempered-glass crack aligned with 0ms reveal + staggered shard drop clinks (120-360ms).
@@ -543,12 +543,21 @@
       const balance = Number.isFinite(pan) ? Math.max(-.72, Math.min(.72, pan * .72)) : 0;
       let started;
       if (kind === 'launch') {
-        started = this.tone(now, 300 * pitch, 1990 * pitch, .66, .17, 'sine', 2, .025, balance);
-        started = this.grain(now, 580 * pitch, 3750 * pitch, .68, .24, 'bandpass', 3.0, 2, .032, balance) || started;
+        // The propellant cough gives way to a rising, airy whistle.
+        started = this.grain(now, 270 * pitch, 420 * pitch, .22, .30, 'bandpass', .85, 2, .009, balance);
+        started = this.grain(now + .045, 520 * pitch, 2950 * pitch, .74, .23, 'bandpass', 1.25, 2, .094, balance, .23) || started;
+        started = this.grain(now + .11, 780 * pitch, 3950 * pitch, .64, .15, 'bandpass', 4.2, 2, .16, balance, .18) || started;
       } else {
-        started = this.grain(now, 1580 * pitch, 330 * pitch, .31, .43, 'lowpass', .84, 3, .002, balance);
-        started = this.tone(now, 139 * pitch, 48 * pitch, .26, .29, 'sine', 3, .003, balance) || started;
-        started = this.grain(now + .035, 4350 * pitch, 1240 * pitch, .30, .26, 'bandpass', 1.2, 2, .004, balance) || started;
+        // A broadband crack marks the visible explosion, followed by a low push and falling sparks.
+        started = this.grain(now, 980 * pitch, 510 * pitch, .104, .67, 'highpass', .66, 3, .001, balance);
+        started = this.grain(now + .004, 230 * pitch, 64 * pitch, .37, .54, 'lowpass', .67, 3, .005, balance) || started;
+        started = this.grain(now + .021, 650 * pitch, 215 * pitch, .63, .28, 'bandpass', .85, 2, .013, balance) || started;
+        for (let index = 0; index < 3; index++) {
+          const time = now + .10 + index * .105 + .028 * this.rng();
+          const sparkBand = pitch * (3600 + 1200 * this.rng());
+          started = this.grain(time, sparkBand, sparkBand * .74, .062, .24 * .72 ** index,
+            'bandpass', 1.0, 2, .0015, balance) || started;
+        }
       }
       if (started) this.fireworkCues[kind]++;
       return started;
