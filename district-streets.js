@@ -1,4 +1,4 @@
-/* Seven District streets use the existing E8 terrain, scene and frame clock. */
+/* Seven District streets share the E8 scene and frame clock. */
 (() => {
   'use strict';
   const rad=Math.PI/180, metres=6371008.8*rad;
@@ -30,7 +30,7 @@
       for(const v of [bot,top])if(dy!==0){const t=(v-y)/dy;if(t>0&&t<1&&x+t*dx>=l&&x+t*dx<=r)stops.push(t);}
     }
     stops.sort((u,v)=>u-v);
-    const at=t=>[lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)];
+    const at=t=>[lerp(a[0],b[0],t),lerp(a[1],b[1],t)];
     const result=[];
     for(let k=1;k<stops.length;k++){
       const lo=stops[k-1],hi=stops[k];
@@ -75,18 +75,18 @@
   const unique=(chunks,key)=>[...new Map(chunks.flatMap(c=>(c[key]||[]).map(f=>[String(f.id),f]))).values()];
 
   class E8DistrictStreets{
-    constructor(e8,{data,street,terrain,reduced=false}={}){
-      this.e8=e8;this.street=street;this.terrainInput=terrain;this.reduced=!!reduced;this.theme='day';
+    constructor(e8,{data,street,groundAltitude=0,reduced=false}={}){
+      this.e8=e8;this.street=street;this.reduced=!!reduced;this.theme='day';
       const ctx=e8.getNativeContext();this.map=ctx.maplibre.map;this.native=ctx.three;this.T=this.native.THREE;
       this.root=new this.T.Group();this.root.name='district-street-furniture-and-actors';
-      const tr=this.native.SceneTransform,o=tr.lngLatToVector3([...anchor,0]);
+      const tr=this.native.SceneTransform,o=tr.lngLatToVector3([...anchor,groundAltitude]);
       this.root.position.copy(o);this.root.rotation.z=Math.PI;
-      this.root.scale.set(o.x-tr.lngLatToVector3([...lngLat(1,0),0]).x,o.y-tr.lngLatToVector3([...lngLat(0,1),0]).y,tr.projectedUnitsPerMeter(anchor[1]));
+      this.root.scale.set(o.x-tr.lngLatToVector3([...lngLat(1,0),groundAltitude]).x,o.y-tr.lngLatToVector3([...lngLat(0,1),groundAltitude]).y,tr.projectedUnitsPerMeter(anchor[1]));
       this.native.root.add(this.root);
       this.pose=new this.T.Object3D();this.batches={};this.geometries=new Set();this.materials=new Set();
       this.layers=[];this.sources=[];this.roads=[];this.paths=[];this.trees=[];this.lamps=[];this.traffic=[];this.people=[];
       this.network=new Map();this.roadIndex=new SpatialIndex();this.walls=new SpatialIndex();
-      this.last=0;this.clock=0;this.elevations=new Map();this.disposed=false;
+      this.last=0;this.clock=0;this.disposed=false;
       this.blast=null;this.lastBlastDiag={active:false,reactingVehicles:0,maxVehicleBounce:0};
       this.refresh=()=>{this.eye=null;this.last=0;this.map.triggerRepaint();};
       this.frame=()=>this.render();this.end=()=>this.destroy();
@@ -113,11 +113,8 @@
       });
       this.installMapLayers(greens,crossings);
       this.createFurniture();
+      this.buildPavement();
       this.readyToDraw=true;this.refresh();
-      const terrain=this.terrainInput||fetch(new URL('full-city/terrain.json',document.baseURI)).then(r=>r.ok?r.json():null);
-      Promise.resolve(terrain).then(t=>{
-        if(!this.disposed&&t?.heights){this.terrain=t;this.buildPavement();this.refresh();}
-      }).catch(e=>console.warn('[District streets] 路面高程',e.message));
       if(this.street?.ready)Promise.resolve(this.street.ready).then(async ok=>{
         if(!ok||this.disposed)return;
         this.borrowActors(this.street.object);this.refresh();
@@ -159,7 +156,8 @@
           if(length>2)this.roads.push({p,edges,length,seed:hash(p.id)^Math.round(chain[0][0])});
         };
         for(let i=1;i<road.points.length;i++){
-          const a=road.points[i-1],b=road.points[i];if(!a.every(Number.isFinite)||!b.every(Number.isFinite))continue;
+          const a=road.points[i-1],b=road.points[i];
+          if(![a[0],a[1],b[0],b[1]].every(Number.isFinite))continue;
           const pieces=outsidePieces(a,b);
           for(const [u,v] of pieces){
             if(chain.length&&atNode(chain.at(-1))!==atNode(u)){flush();chain=[];}
@@ -185,9 +183,7 @@
           const k=seed^Math.imul(Math.round(x),73856093)^Math.round(y);
           const e=x+(rand(k)-.5)*14,n=y+(rand(k+1)-.5)*14;
           if(!inside(e,n,outer)||rings.slice(1).some(r=>inside(e,n,r))||occupiedBySample(e,n)||this.blocked(e,n))continue;
-          let nearest=outer[0],d=Infinity;
-          for(const v of outer){const t=(e-v[0])**2+(n-v[1])**2;if(t<d){d=t;nearest=v;}}
-          this.trees.push({x:e,y:n,z:nearest[2],seed:k});
+          this.trees.push({x:e,y:n,seed:k});
         }
       }
       return features;
@@ -204,7 +200,7 @@
       const edges=line.edges;let l=0,r=edges.length-1;
       while(l<r){const m=(l+r)>>1;if(s>edges[m].s+edges[m].len)l=m+1;else r=m;}
       const e=edges[l],u=clamp((s-e.s)/e.len,0,1);
-      return {x:lerp(e.a[0],e.b[0],u),y:lerp(e.a[1],e.b[1],u),z:lerp(e.a[2],e.b[2],u),e,u};
+      return {x:lerp(e.a[0],e.b[0],u),y:lerp(e.a[1],e.b[1],u),e,u};
     }
     placeStreetFurniture(){
       for(const line of this.roads){
@@ -233,10 +229,10 @@
             const distance=(p.width/2+p.sidewalk*.62)*side,x=q.x+q.e.dy*distance,y=q.y-q.e.dx*distance;
             if(occupiedBySample(x,y)||this.blocked(x,y,p.id))continue;
             const k=seed^Math.imul(i+1,12289)^side;
-            if(rand(k)>(avenue(p.cls)?.24:.60))this.trees.push({x,y,z:q.z,seed:k});
+            if(rand(k)>(avenue(p.cls)?.24:.60))this.trees.push({x,y,seed:k});
             if(i%3===0&&(avenue(p.cls)||side>0)){
               const lx=x+q.e.dx*3,ly=y+q.e.dy*3;
-              if(!this.blocked(lx,ly,p.id))this.lamps.push({x:lx,y:ly,z:q.z,angle:Math.atan2(q.e.dx*side,-q.e.dy*side),seed:k});
+              if(!this.blocked(lx,ly,p.id))this.lamps.push({x:lx,y:ly,angle:Math.atan2(q.e.dx*side,-q.e.dy*side),seed:k});
             }
           }
         }
@@ -273,7 +269,7 @@
       this.signals=[];this.approaches=[];
       for(const c of crossings){
         if(!['signal','traffic_signals'].includes(c.kind)||!c.point)continue;
-        const [x,y,z]=c.point;
+        const [x,y]=c.point;
         if(occupiedBySample(x,y)||this.signals.some(s=>(x-s.x)**2+(y-s.y)**2<12**2))continue;
         const edges=new Set();
         for(const u of [-10,0,10])for(const v of [-10,0,10])for(const e of this.roadIndex.at(x+u,y+v))if(!e.road.path)edges.add(e);
@@ -296,14 +292,14 @@
         }
         if(!dirs.length)continue;
         const main=dirs.reduce((a,b)=>a.e.road.rank>=b.e.road.rank?a:b);
-        const sig={x,y,z,offset:rand(hash(c.id))*26,heads:[]};
+        const sig={x,y,offset:rand(hash(c.id))*26,heads:[]};
         for(const a of dirs){
           const {e,dir,s,dx,dy}=a;
           const group=Math.abs(dx*main.dx+dy*main.dy)>.74?0:1;
           const stopX=e.a[0]+s*e.dx,stopY=e.a[1]+s*e.dy;
           const side=e.road.width*.5+.52,over=Math.min(side-.36,2.5);
           const hx=stopX+dx*1.0+dy*side,hy=stopY+dy*1.0-dx*side;
-          const head={x:hx,y:hy,z,dx,dy,group,sig,over,stopX,stopY,width:e.road.width};
+          const head={x:hx,y:hy,dx,dy,group,sig,over,stopX,stopY,width:e.road.width};
           (e.stops??=[]).push({dir,s,sig,group});sig.heads.push(head);this.approaches.push(head);
         }
         this.signals.push(sig);
@@ -319,7 +315,7 @@
         m.addSource(id,{type:'geojson',data:fc(features),maxzoom:18,tolerance:.3});this.sources.push(id);
       };
       const add=layer=>{m.addLayer(layer,before);this.layers.push(layer.id);};
-      // MapLibre drapes these surfaces onto the same DEM as the aerial image.
+      // Keep these map layers visible when the 3D street surfaces are out of range.
       // Width is ground metres converted to CSS pixels for each zoom level.
       const pixels=1/(78271.516964*Math.cos(anchor[1]*rad));
       const metric=value=>{
@@ -349,15 +345,6 @@
       add({id:'district-crossing-paint',type:'line',source:'district-crossings',minzoom:15,
         layout:{'line-cap':'butt'},paint:{'line-color':'#e4e0d2','line-width':metric(.43),'line-opacity':opacity(.08,.93)}});
     }
-    heightAt(x,y,fallback){
-      const g=this.terrain;
-      if(g){
-        const u=clamp((x-g.west)/g.step,0,g.cols-1),v=clamp((y-g.south)/g.step,0,g.rows-1);
-        const i=Math.min(Math.floor(u),g.cols-2),j=Math.min(Math.floor(v),g.rows-2),k=j*g.cols+i;
-        return lerp(lerp(g.heights[k],g.heights[k+1],u-i),lerp(g.heights[k+g.cols],g.heights[k+g.cols+1],u-i),v-j)*g.scale;
-      }
-      return Number.isFinite(fallback)?fallback:80.83;
-    }
     buildPavement(){
       const T=this.T,groups=new Map(),colors=new Map(),canvas=document.createElement('canvas');
       canvas.width=canvas.height=96;
@@ -380,7 +367,7 @@
         const k=g.pos.length/3;
         for(const [t,s] of [[-.5,left],[-.5,right],[.5,right],[.5,left]]){
           const x=cx+t*length*dx+s*dy,y=cy+t*length*dy-s*dx;
-          g.pos.push(x,y,this.heightAt(x,y,0)+lift);g.col.push(tint.r,tint.g,tint.b);g.uv.push(x*.48,y*.48);
+          g.pos.push(x,y,lift);g.col.push(tint.r,tint.g,tint.b);g.uv.push(x*.48,y*.48);
         }
         g.ix.push(k,k+1,k+2,k,k+2,k+3);
       };
@@ -444,7 +431,7 @@
             return;
           }
           if([a,b,c].some(p=>inSample(p[0],p[1],1)))return;
-          for(const p of [a,b,c]){pos.push(p[0],p[1],this.heightAt(p[0],p[1],0)+.079);uv.push(p[0]*.30,p[1]*.30);}
+          for(const p of [a,b,c]){pos.push(p[0],p[1],.079);uv.push(p[0]*.30,p[1]*.30);}
         };
         for(const [i,j,k] of faces)subdivide(flat[i],flat[j],flat[k]);
         if(!pos.length)continue;
@@ -580,36 +567,35 @@
         // Reserve the immediate lens space at sidewalk height. A full canopy
         // around the camera obscures the street even when its trunk is off-frame.
         if(eye.z>=19.4&&Math.hypot(p.x-eye.eyeX,p.y-eye.eyeY)<4.8)continue;
-        const angle=rand(p.seed+2)*2*Math.PI,base=this.heightAt(p.x,p.y,p.z);
-        const h=Math.max(2.6,Math.min(4.4+rand(p.seed+1)*2.3,96-base)),canopy=h*(.28+rand(p.seed+5)*.10);
+        const angle=rand(p.seed+2)*2*Math.PI;
+        const h=4.4+rand(p.seed+1)*2.3,canopy=h*(.28+rand(p.seed+5)*.10);
         if(near.length&&eye.z>16.4&&d<95**2&&near[0].count<(eye.mobile?24:48)){
-          for(const m of near)this.addInstance(m,p.x,p.y,base+.045,angle,canopy/2.8,canopy/2.8,h/5.8);
+          for(const m of near)this.addInstance(m,p.x,p.y,.045,angle,canopy/2.8,canopy/2.8,h/5.8);
         }else{
-          this.addInstance(b.trunks,p.x,p.y,base+h*.28,angle,.92,.92,h*.55);
-          this.addInstance(b.canopies,p.x,p.y,base+h*.72,angle,canopy*1.13,canopy,h*.35,
+          this.addInstance(b.trunks,p.x,p.y,h*.28,angle,.92,.92,h*.55);
+          this.addInstance(b.canopies,p.x,p.y,h*.72,angle,canopy*1.13,canopy,h*.35,
             this.treeShades[Math.floor(rand(p.seed)*this.treeShades.length)]);
         }
         if(eye.z>16.2){
           const x=p.x+h*.23,y=p.y+h*.18;
-          this.addInstance(b['canopy-shadows'],x,y,this.heightAt(x,y,base)+.295,.38,canopy*3.22,canopy*2.3,1);
+          this.addInstance(b['canopy-shadows'],x,y,.295,.38,canopy*3.22,canopy*2.3,1);
         }
       }
       for(const {p} of this.nearest(this.lamps,eye,eye.mobile?52:92,radius)){
-        const z=this.heightAt(p.x,p.y,p.z);
-        const h=Math.max(3.1,Math.min(7.4+rand(p.seed)*.65,96-z)),cs=Math.cos(p.angle),sn=Math.sin(p.angle);
+        const h=7.4+rand(p.seed)*.65,cs=Math.cos(p.angle),sn=Math.sin(p.angle);
         const lx=p.x+cs*1.58,ly=p.y+sn*1.58;
-        this.addInstance(b.posts,p.x,p.y,z+h/2,p.angle,1,1,h);
-        this.addInstance(b.arms,p.x+cs*.77,p.y+sn*.77,z+h-.10,p.angle,1.68,.10,.12);
-        this.addInstance(b.lanterns,lx,ly,z+h-.18,p.angle,.85,.34,.13);
-        this.addInstance(b['lamp-pools'],lx,ly,this.heightAt(lx,ly,z)+.26,0,10.5,10.5,1);
+        this.addInstance(b.posts,p.x,p.y,h/2,p.angle,1,1,h);
+        this.addInstance(b.arms,p.x+cs*.77,p.y+sn*.77,h-.10,p.angle,1.68,.10,.12);
+        this.addInstance(b.lanterns,lx,ly,h-.18,p.angle,.85,.34,.13);
+        this.addInstance(b['lamp-pools'],lx,ly,.26,0,10.5,10.5,1);
       }
       this.visibleSignals=this.nearest(this.approaches,eye,eye.mobile?28:52,radius).map(v=>v.p);
       for(const h of this.visibleSignals){
-        const z=this.heightAt(h.x,h.y,h.z),angle=Math.atan2(-h.dx,h.dy);
+        const angle=Math.atan2(-h.dx,h.dy);
         const dx=-h.dy,dy=h.dx;
-        this.addInstance(b['signal-posts'],h.x,h.y,z+2.83,0,1,1,5.66);
-        this.addInstance(b['signal-arms'],h.x+dx*h.over*.5,h.y+dy*h.over*.5,z+5.44,angle,h.over,.12,.12);
-        this.addInstance(b['signal-housings'],h.x+dx*h.over,h.y+dy*h.over,z+5.20,angle,1.27,.39,.53);
+        this.addInstance(b['signal-posts'],h.x,h.y,2.83,0,1,1,5.66);
+        this.addInstance(b['signal-arms'],h.x+dx*h.over*.5,h.y+dy*h.over*.5,5.44,angle,h.over,.12,.12);
+        this.addInstance(b['signal-housings'],h.x+dx*h.over,h.y+dy*h.over,5.20,angle,1.27,.39,.53);
       }
       this.changed(keys);
       this.lastLight=-1;
@@ -619,11 +605,11 @@
       this.lastLight=index;
       const k='signal-lenses',b=this.batches[k];b.count=0;
       for(const h of this.visibleSignals||[]){
-        const z=this.heightAt(h.x,h.y,h.z),angle=Math.atan2(h.dy,h.dx)-Math.PI/2;
+        const angle=Math.atan2(h.dy,h.dx)-Math.PI/2;
         const active=this.signalColor(h.sig,h.group);
         for(let i=0;i<3;i++){
           const left=h.over+(1-i)*.39;
-          this.addInstance(b,h.x-h.dy*left-h.dx*.22,h.y+h.dx*left-h.dy*.22,z+5.20,angle,1,1,1,
+          this.addInstance(b,h.x-h.dy*left-h.dx*.22,h.y+h.dx*left-h.dy*.22,5.20,angle,1,1,1,
             (i===active?this.lensLit:this.lensDark)[i]);
         }
       }
@@ -695,7 +681,7 @@
       const e=v.e,f=clamp(v.s/e.len,0,1),dir=v.dir;
       const lane=e.road.oneway?0:Math.min(3.15,Math.max(1.1,e.road.width*.245))*dir;
       return {x:lerp(e.a[0],e.b[0],f)+e.dy*lane,y:lerp(e.a[1],e.b[1],f)-e.dx*lane,
-        z:lerp(e.a[2],e.b[2],f),angle:Math.atan2(dir*e.dy,dir*e.dx),v};
+        angle:Math.atan2(dir*e.dy,dir*e.dx),v};
     }
     walkerPose(w){
       const n=w.line.length,pause=1.1;
@@ -704,7 +690,7 @@
       const q=this.sample(w.line,at),p=w.line.p;
       const side=p.path?w.side*p.width*.23:w.side*(p.width/2+p.sidewalk*.54);
       const turn=s<n?0:s<n+pause?Math.PI*(s-n)/pause:s<2*n+pause?Math.PI:Math.PI*(1+(s-2*n-pause)/pause);
-      return {x:q.x+q.e.dy*side,y:q.y-q.e.dx*side,z:q.z,angle:Math.atan2(q.e.dy,q.e.dx)+turn,
+      return {x:q.x+q.e.dy*side,y:q.y-q.e.dx*side,angle:Math.atan2(q.e.dy,q.e.dx)+turn,
         stride:(s<=n||back&&s<=2*n+pause)?Math.sin(s*5.7)*.43:0,w};
     }
     triggerBlastReaction(lngLatPoint, startMs = performance.now()){
@@ -755,7 +741,7 @@
           }
         }
         const vx=p.x+pushX, vy=p.y+pushY;
-        const z=this.heightAt(p.x,p.y,p.z)+.17+bounceZ;
+        const z=.17+bounceZ;
         this.addInstance(vehicle,vx,vy,z,p.angle,1,1,1,p.v.bus?null:this.carColors[Math.floor(rand(p.v.seed+17)*7)],tilt);
         const halfL=p.v.bus?5.55:2.25, halfW=p.v.bus?.92:.66, hZ=p.v.bus?.86:.64;
         const fx=Math.cos(p.angle),fy=Math.sin(p.angle),rx=-fy,ry=fx;
@@ -768,7 +754,7 @@
       this.lastBlastDiag={active:blastOn,reactingVehicles:reacting,maxVehicleBounce:+maxBounce.toFixed(3)};
       const people=this.people.map(v=>this.walkerPose(v)).filter(p=>!occupiedBySample(p.x,p.y));
       for(const {p} of this.nearest(people,eye,eye.mobile?25:50,radius*.82)){
-        const z=this.heightAt(p.x,p.y,p.z)+(p.w.line.p.path?.17:.28);
+        const z=p.w.line.p.path?.17:.28;
         const tint=this.walkColors[Math.floor(rand(p.w.seed+12)*4)],ang=p.angle;
         this.addInstance(b.walkers,p.x,p.y,z,ang,1,1,1,tint);
         for(const j of [0,1]){
@@ -830,7 +816,7 @@
         signalGroups:this.signals?.length||0,signaledApproaches:this.approaches?.length||0,
         stoppedAtSignal:this.traffic.filter(v=>v.atSignal).length,
         paintedCrossings:this.crossingCount,trees:this.trees.length,lamps:this.lamps.length,vehicles:this.traffic.length,
-        walkers:this.people.length,terrain:!!this.terrain,time:this.clock,
+        walkers:this.people.length,terrain:false,time:this.clock,
         instances:Object.fromEntries(Object.entries(this.batches).map(([k,m])=>[k,m.count]))};
     }
     destroy(){

@@ -166,7 +166,7 @@
   }
 
   class MineDistrictBuildings {
-    constructor(e8,data,{groundAltitude=window.MineTerrain?.height}={}) {
+    constructor(e8,data,{groundAltitude=0}={}) {
       if(!Array.isArray(data)||!data.length||!Number.isFinite(groundAltitude))throw new Error('Incomplete district building data');
       this.e8=e8;const context=e8.getNativeContext();this.native=context.three;this.map=context.maplibre.map;
       const T=this.T=this.native.THREE;this.h0=groundAltitude;this.origin=data[0].origin;
@@ -250,20 +250,19 @@
     buildDistrict(district,seen){
       const solids=surface(),windows=surface();
       const nightWins=[surface(),surface(),surface()];
+      const ground=this.h0,clearance=15,knee=clearance*.65;
       for(const b of district.buildings||[]){
         if(seen.has(b.id))continue;seen.add(b.id);
         if(b.sample){this.skippedSample++;continue;}
         const rings=(b.rings||[]).map(r=>{
-          const p=r.slice(),a=p[0],z=p.at(-1);
+          const p=r.map(([x,y])=>[x,y,ground]),a=p[0],z=p.at(-1);
           if(a&&z&&a[0]===z[0]&&a[1]===z[1])p.pop();
           return p;
         });
         if(!rings.length||rings.some(r=>r.length<3||r.some(p=>!p.slice(0,3).every(Number.isFinite)||p.length<3)))continue;
-        const high=Math.max(...rings.flat().map(p=>p[2]));
-        const clearance=this.h0+15-b.ground,knee=clearance*.65;
         const displayHeight=b.height<=knee?b.height:knee+(clearance-knee)*(-Math.expm1((knee-b.height)/(clearance-knee)));
-        const roof=b.ground+Math.min(clearance,displayHeight);
-        if(!Number.isFinite(roof)||roof-high<.55){this.skippedClearance++;continue;}
+        const roof=ground+Math.min(clearance,displayHeight);
+        if(!Number.isFinite(roof)||roof-ground<.55){this.skippedClearance++;continue;}
         const outline=rings[0],area=signedArea(outline);
         if(Math.abs(area)<1)continue;
         const paths=rings.map(r=>r.map(p=>new this.T.Vector2(p[0],p[1])));
@@ -271,7 +270,7 @@
         if(!triangles.length)continue;
         const seed=hash(b.id);
         const style=b.type==='office'?(seed%2?4:5):b.type==='apartments'?(seed%2?1:6):seed%styles.length;
-        const shellTop=roof-Math.min(.68,(roof-high)*.11);
+        const shellTop=roof-Math.min(.68,(roof-ground)*.11);
         this.buildShell(solids,windows,nightWins[seed%3],rings,triangles,shellTop,style,seed);
         const front=this.frontage(b,outline,area,shellTop,style,seed);
         if(front){

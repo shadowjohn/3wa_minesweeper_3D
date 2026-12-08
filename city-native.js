@@ -514,7 +514,7 @@
     return () => {road.geometry=original; replacement.dispose();};
   }
   class E8CityStreet {
-    constructor(e8, {height=window.MineTerrain?.height ?? 0, minZoom=14,
+    constructor(e8, {height=0, minZoom=14,
       assetUrl='street/park-edge.glb?v=all-in-1', onStatus, skins={}}={}) {
       this.e8=e8; this.height=height; this.minZoom=minZoom; this.onStatus=onStatus;
       this.context=e8.getNativeContext();

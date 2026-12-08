@@ -132,10 +132,7 @@
     [west-pad,south-pad],[east+pad,south-pad],[east+pad,north+pad],
     [west-pad,north+pad],[west-pad,south-pad]
   ];
-  // Highest buffered DEM sample (all-taiwan-candidate-20261116-v1, z10–14)
-  // inside this envelope is 92.7 m. A footprint reaching its boundary is
-  // draped instead, since its extrusion may sample terrain beyond that survey.
-  const surveyedEdge={type:'LineString',coordinates:closedRing(bounds,.0005)};
+  const streetOrigin=[120.6423417,24.162262];
   const districtEnvelope={type:'Polygon',coordinates:[closedRing(bounds,.001)]};
 
   class MineWorld {
@@ -154,7 +151,7 @@
       this.host.id='mine-e8-'+(++MineWorld.serial);
       this.credit=document.createElement('div');
       this.credit.className='mine-world-credit';
-      this.credit.innerHTML='<a href="https://maps.nlsc.gov.tw/" target="_blank" rel="noopener">正射影像 © 國土測繪中心</a> · 地形 E8 臺灣 DEM · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> · <a href="attribution.html">整盤圖資來源</a>';
+      this.credit.innerHTML='<a href="https://maps.nlsc.gov.tw/" target="_blank" rel="noopener">正射影像 © 國土測繪中心</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> · <a href="attribution.html">整盤圖資來源</a>';
       this.el.append(this.host,this.credit);
       this.input=new AbortController();
       this.pointers=new Set();
@@ -162,7 +159,6 @@
       this.alive=true; this.streetActive=false; this.streetView=0;
       this.streetZoomOut=false;this.streetZoomInput=false;
       this.streetViews=streetShots.slice();
-      this.reference=window.MineTerrain;
       const urlParams=typeof location!=='undefined'?new URLSearchParams(location.search):null;
       const fixedHour=parseHourParam(urlParams);
       this.dayHour=fixedHour??15;
@@ -191,17 +187,11 @@
     }
     async openMap() {
       try{
-        if(!window.Easymap||!this.reference||!Number.isFinite(this.reference.height))throw new Error('E8 runtime or elevation reference unavailable');
-        const [z,x,y]=this.reference.tile.split('/');
-        const terrainTile=this.reference.terrainUrl
-          .replace('{z}',z).replace('{x}',x).replace('{y}',y);
-        const streetTerrain=new URL('street/terrain-patch.png',document.baseURI).href;
+        if(!window.Easymap)throw new Error('E8 runtime unavailable');
         this.e8=new Easymap(this.host.id,{
           center:{longitude:center[0],latitude:center[1]},zoom:15,pitch:60,bearing:75,
           // Keep the 3D framebuffer bounded on high-density displays.
           pixelRatio:Math.min(window.devicePixelRatio||1,maxRenderPixelRatio),
-          // Only the street DEM tile has a graded display version beneath the GLB.
-          transformRequest:(url,type)=>type==='Tile'&&url===terrainTile?{url:streetTerrain}:undefined,
           modelLoading:{decoders:{dracoPath:'/inc/javascript/easymap8/vendor/draco/'}},
           style:{version:8,sources:{},layers:[{id:'backdrop',type:'background',paint:{'background-color':'#8daba9'}}]}
         });
@@ -220,13 +210,12 @@
         this.map.doubleClickZoom.disable();
         this.map.keyboard.disable();
         this.map.once('webglcontextlost',()=>this.message('地圖繪圖暫停，請重新載入恢復地圖','warning'));
-        this.e8.setTerrain({tiles:[this.reference.terrainUrl],encoding:'mapbox',tileSize:256,minzoom:10,maxzoom:14,exaggeration:1});
         this.map.addSource('aerial',{type:'raster',tiles:[imagery],tileSize:256,minzoom:0,maxzoom:19,attribution:'影像來源：內政部國土測繪中心'});
         const before=this.map.getLayer('map_scene_layer')?'map_scene_layer':undefined;
         this.map.addLayer({id:'photo',type:'raster',source:'aerial',paint:{'raster-saturation':-.08,'raster-contrast':-.03,'raster-brightness-min':.045,'raster-brightness-max':1,'raster-fade-duration':150}},before);
         this.map.addSource('openmaptiles',{type:'vector',url:'https://tiles.openfreemap.org/planet'});
         this.map.setCenterClampedToGround(false);
-        this.nativeBoard=new window.MineNativeBoard(this.e8,{bounds,groundAltitude:this.reference.height});
+        this.nativeBoard=new window.MineNativeBoard(this.e8,{bounds,groundAltitude:this.ground});
         if(this.board)this.nativeBoard.setBoard(this.board,{reducedMotion:this.reduced});
         this.installBuildings(before);
         this.applyDayNight();
@@ -241,7 +230,7 @@
           this.finishStreetZoomOut();
           this.streetZoomOut=false;this.streetZoomInput=false;
         });
-        this.cityStreet=new window.E8CityStreet(this.e8,{height:this.reference.height,minZoom:14,onStatus:(text,level)=>{
+        this.cityStreet=new window.E8CityStreet(this.e8,{height:this.ground,minZoom:14,onStatus:(text,level)=>{
           if(this.alive&&level==='warning')this.message(text,level);
         }});
         this.cityStreet.setReducedMotion(!!this.pauseStreet);
@@ -286,7 +275,7 @@
         console.warn('District buildings:',error.message);
       }
       try {
-        this.districtStreets=new window.E8DistrictStreets(this.e8,{data,street:this.cityStreet,reduced:!!this.pauseStreet});
+        this.districtStreets=new window.E8DistrictStreets(this.e8,{data,street:this.cityStreet,groundAltitude:this.ground,reduced:!!this.pauseStreet});
         await this.districtStreets.ready;
         this.districtStreets.setLightingState?.(this.lightingState);
       }catch(error){
@@ -327,7 +316,7 @@
           const [lon,lat]=this.districtOrigin;
           shot={key,label:road.name?label+' · '+road.name:label,button:label,
             target:[lon+x/(roadMetresLatitude*Math.cos(rad(lat))),lat+y/roadMetresLatitude],
-            ground:a[2]+(b[2]-a[2])*t,bearing,pitch:84,height:2.2,distance:eyeDistance};
+            bearing,pitch:84,height:2.2,distance:eyeDistance};
           nearest=rank;
         }
       }
@@ -338,7 +327,7 @@
       const height=['coalesce',['get','render_height'],8];
       const base=['coalesce',['get','render_min_height'],0];
       // Leave 1 m below even the deepest opened-cell floor, 5.81 m below the glass.
-      const roofLimit=Math.max(0,this.ground+22-5.81-1-92.7);
+      const roofLimit=22-5.81-1;
       const capped=['min',height,roofLimit];
       const color=['interpolate',['linear'],height,4,'#d4cbb6',45,'#cbd0c7',120,'#a9c0c6'];
       const zoomHeight=value=>['interpolate',['linear'],['zoom'],14,0,15.3,value];
@@ -348,22 +337,19 @@
       const filters=this.buildingFilters();
       this.map.addLayer({...ext('mine-buildings',height,base),filter:filters['mine-buildings']},before);
       this.map.addLayer({...ext('mine-low-buildings',capped,zoomHeight(['min',base,capped])),filter:filters['mine-low-buildings']},before);
-      this.map.addLayer({id:'mine-draped-buildings',type:'fill',...source,filter:filters['mine-draped-buildings'],
-        paint:{'fill-color':color,'fill-opacity':.36}},before);
     }
     buildingFilters(){
       const footprint={type:'Polygon',coordinates:[closedRing(this.nativeBoard.bounds)]};
       // Polygon distance is zero for intersection, containment, or a shared edge.
       // Separate layers ensure the tile worker loads geometry for these tests.
-      const overlap=['distance',footprint],edge=['distance',surveyedEdge];
+      const overlap=['distance',footprint];
       const common=[visibleBuildings];
       if(this.streetMask)common.push(['>',['distance',this.streetMask],0]);
       if(this.districtMask?.coordinates?.length)common.push(
         ['case',['==',['distance',districtEnvelope],0],['>',['distance',this.districtMask],0],true]);
       return {
         'mine-buildings':['all',...common,['>',overlap,0]],
-        'mine-low-buildings':['all',...common,['==',overlap,0],['>',edge,0]],
-        'mine-draped-buildings':['all',...common,['==',overlap,0],['==',edge,0]]
+        'mine-low-buildings':['all',...common,['==',overlap,0]]
       };
     }
     updateBuildingFilters(){
@@ -413,12 +399,11 @@
       if(r.width<2||r.height<2)return;
       this.width=r.width;this.height=r.height;this.map?.resize();
     }
-    streetAnchor(){return this.reference.anchor.slice();}
-    get ground(){return this.reference.height;}
-    // Translate a desired eye-to-subject shot to a ground-target MapLibre camera.
-    // All waypoints share the same target elevation, so a flight never snaps
-    // vertically between map terrain, board height, and street eye level.
-    shot(target,subjectHeight,bearing,pitch,distance,ground=this.ground){
+    streetAnchor(){return streetOrigin.slice();}
+    get ground(){return 0;}
+    // Aim every shot at the same vertical datum while preserving its local eye height.
+    shot(target,subjectHeight,bearing,pitch,distance){
+      const ground=this.ground;
       const a=rad(bearing),p=rad(pitch),forward=[Math.sin(a),Math.cos(a)];
       const behind=distance*Math.sin(p),beyond=subjectHeight*Math.tan(p);
       const eye=offset(target,-behind*forward[0],-behind*forward[1]);
@@ -590,7 +575,7 @@
       const view=this.streetViews[this.streetView];
       const aim=view.target||offset(this.streetAnchor(),view.east,view.north);
       const bearing=(this.width<this.height?view.portraitBearing:undefined)??view.bearing;
-      return this.shot(aim,view.height,bearing,view.pitch,view.distance,view.ground);
+      return this.shot(aim,view.height,bearing,view.pitch,view.distance);
     }
     enterStreet(){
       if(!this.map||!this.nativeBoard)return false;
