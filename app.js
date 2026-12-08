@@ -15,6 +15,7 @@
   const reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const isReducedMotion = () => !!(reducedMotionQuery?.matches);
   const sound = new MineSound({ fxSeed });
+  const cascade = window.CascadeDirector ? new window.CascadeDirector({ fxSeed }) : null;
   // Install before the map's capture-phase input so even the first flip can sound.
   const primeSound = event => {
     if (!sound.enabled || sound.context?.state === 'running' || !event.isTrusted || event.composedPath().includes(el('audio'))) return;
@@ -30,10 +31,21 @@
   const world = new MineWorld(el('world'), {
     onCell: (index, intent) => { if (!planar && !street) action(index, intent); },
     onStreetZoomOut: resetStreetControls,
+    onCascadeEnd: ({ interrupted }) => {
+      if (el('skip-cascade')) el('skip-cascade').hidden = true;
+      if (interrupted) sound.stop();
+    },
     onStatus: (text, severity) => {
       if (!street && !planar && (severity === 'warning' || game.status === 'ready')) status(text);
     }
   });
+  function cancelSafeCascade(keepCamera = true) {
+    if (!world.isCascadeActive()) return false;
+    world.interruptCascade({ keepCamera });
+    if (el('skip-cascade')) el('skip-cascade').hidden = true;
+    sound.stop();
+    return true;
+  }
   const formatTime = seconds => String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
 
   function clearBlastUi() {
@@ -91,6 +103,9 @@
 
   function action(index, intent) {
     if (sessionEnded || street || !game.isActiveCell(index)) return;
+    // Intentional player move during a safe cascade immediately takes over camera & completes prior lids,
+    // then executes THIS move once cleanly!
+    if (world.isCascadeActive()) cancelSafeCascade(true);
     let move = intent;
     if (move === 'open') {
       if (markMode && !game.cells[index].open) move = 'mark';
@@ -100,7 +115,8 @@
     const oldMark = game.cells[index].mark;
     const change = game[move](index);
     const reduced = isReducedMotion();
-    world.setBoard(game, {...change, reducedMotion: reduced});
+    const casEvent = cascade ? cascade.evaluate(game, index, change) : null;
+    world.setBoard(game, {...change, reducedMotion: reduced, cascade: planar ? null : casEvent});
     hud();
     if (move === 'mark' && oldMark !== game.cells[index].mark) {
       sound.mark(game.cells[index].mark);
@@ -111,8 +127,14 @@
       el('gain').textContent = '+' + count * 10;
       clearTimeout(gainTimeout);
       gainTimeout = setTimeout(() => { el('gain').textContent = ''; }, 950);
-      sound.click(count);
-      status(count === 1 ? '翻開安全格' : '連開 ' + count + ' 格');
+      if (casEvent?.kind === 'cascade' && !planar && !reduced) {
+        sound.cascade(casEvent.plan.anomalyId, casEvent.plan);
+        if (el('skip-cascade')) el('skip-cascade').hidden = false;
+        status(casEvent.plan.label + ' · 連開 ' + count + ' 格');
+      } else {
+        sound.click(count);
+        status(count === 1 ? '翻開安全格' : '連開 ' + count + ' 格');
+      }
     } else if (move === 'chord' && game.status === 'playing') {
       status('這個數字周圍還沒有可翻開的格子');
     }
@@ -233,7 +255,9 @@
     el('gain').textContent = '';
     el('result').hidden = true;
     el('skip').hidden = true;
+    if (el('skip-cascade')) el('skip-cascade').hidden = true;
     el('help').open = false;
+    cascade?.onNewGame();
     world.setBoard(game, {reducedMotion: isReducedMotion()});
     world.home();
     hud();
@@ -271,6 +295,12 @@
     status('台中棋盤全景');
   };
   el('skip').onclick = () => { world.skip(); sound.stop(); clearBlastUi(); finish(roundToken); };
+  if (el('skip-cascade')) {
+    el('skip-cascade').onclick = () => {
+      cancelSafeCascade(true);
+      status('已接管鏡頭');
+    };
+  }
   el('board-access').onclick = () => {
     leaveStreet();
     el('help').open = false;
@@ -348,6 +378,7 @@
     if (el('help').open) { el('help').open = false; el('help').querySelector('summary').focus(); }
     else if (street) leaveStreet();
     else if (planar) usePlanar(false);
+    else if (world.isCascadeActive()) { cancelSafeCascade(true); status('已接管鏡頭'); }
     else if (!el('skip').hidden) el('skip').click();
   });
   document.addEventListener('pointerdown', event => {
@@ -366,17 +397,22 @@
     getGame: () => game,
     getWorld: () => world,
     getSound: () => sound,
+    getCascade: () => cascade,
     getState: () => ({
       roundToken, roundCount, sessionEnded, planar, street,
       shakeEnabled, reducedMotion: isReducedMotion(),
       resultVisible: !el('result').hidden,
       skipVisible: !el('skip').hidden,
+      skipCascadeVisible: !!(el('skip-cascade') && !el('skip-cascade').hidden),
+      cascadeActive: world.isCascadeActive(),
       shakeActive: !!shell?.classList.contains('is-blast-shake'),
       staticActive: !!shell?.classList.contains('is-blast-static'),
       status: game.status, score: game.score, elapsed: game.elapsed,
       flags: game.flags, seed: game.seed, firstIndex: game.firstIndex, difficulty: game.difficulty
     }),
     setShakeEnabled: v => { shakeEnabled = !!v; if (shakeButton) pressed('shake-toggle', shakeEnabled); if (!shakeEnabled) clearBlastUi(); },
+    setForcedAnomaly: id => cascade?.setForcedAnomaly(id),
+    cancelCascade: (keepCamera = true) => cancelSafeCascade(keepCamera),
     triggerAction: (idx, intent = 'open') => action(idx, intent),
     restart: (replay = false, opts = {}) => restart(replay, opts)
   };

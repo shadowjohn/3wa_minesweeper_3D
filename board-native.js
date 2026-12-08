@@ -458,13 +458,14 @@
       this.pose=new T.Object3D(); this.flatPlane=new T.Plane(new T.Vector3(0,0,1),0);
       this.xEdges=[];this.yEdges=[];this.cells=[];this.tweens=new Map();
       this.openShards=[];this.shardBatches=[];this.peakShards=0;this.lastSpawnSummary=null;
+      this.cascadeFx=null;
       const urlFx = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('fxSeed') : null;
       this.setFxSeed(fxSeed ?? urlFx ?? ('fx-' + Date.now() + '-' + Math.floor(Math.random() * 1e6)));
       this.geometries=new Set();this.materials=new Set();this.batches=[];
       this.hover=-1;this.selected=-1;this.visible=true;this.fade=1;this.dirty=false;this.blast=null;
       this.setGroundAltitude(this.h0);
       this.frame=()=>this.update(performance.now());
-      this.resume=()=>{if(!document.hidden && (this.blast||this.tweens.size||this.openShards.length))this.request();};
+      this.resume=()=>{if(!document.hidden && (this.blast||this.tweens.size||this.openShards.length||this.cascadeFx?.isActive()))this.request();};
       this.destroyed=()=>this.dispose();
       this.native.on('preRender',this.frame);
       e8.attachEvent('destroy',this.destroyed);
@@ -565,6 +566,7 @@
       }
     }
     clearResources(){
+      this.cascadeFx?.dispose();this.cascadeFx=null;
       this.root.clear();
       for(const mesh of this.batches)mesh.dispose();
       for(const g of this.geometries)g.dispose();
@@ -649,6 +651,7 @@
       this.pennants=this.batch('flag-pennants',flagGeo,basic({color:'#f05136',side:T.DoubleSide}),n,5);
       this.borders();
       this.makeImpact();
+      if(window.MineCascadeFx)this.cascadeFx=new window.MineCascadeFx(this);
       this.dynamic=[...this.leaves.map(l=>l.mesh),this.floorBatch,this.outline,
         ...Object.values(this.labels).flatMap(v=>[v.body,v.border]),this.flagPole,this.pennants];
       this.dirty=true;
@@ -838,11 +841,29 @@
       const rebuild=!this.board || this.rows!==board.rows||this.cols!==board.cols;
       const reset=this.board!==board;
       if(rebuild)this.build(board);
-      if(reset){this.tweens.clear();this.clearShards();this.stopBlast();this.hover=-1;this.selected=-1;this.peakShards=0;}
+      if(reset){this.tweens.clear();this.clearShards();this.stopBlast();this.stopCascade();this.hover=-1;this.selected=-1;this.peakShards=0;}
       this.board=board;
       this.setReducedMotion(event.reducedMotion ?? this.reduced ?? window.matchMedia('(prefers-reduced-motion: reduce)').matches);
       const newly=event.revealed||[], t=performance.now();
-      if(!this.reduced && newly.length){
+      const cas=event.cascade;
+      if(cas && this.cascadeFx && newly.length){
+        this.tweens.clear();
+        if(cas.kind==='win-glint'){
+          const contourPlan=window.CascadeDirector?.buildCascadePlan(board,cas.originIndex??newly[0],newly,'meteor',this.fxSeed);
+          if(contourPlan)this.cascadeFx.start(contourPlan,{reduced:this.reduced,winGlint:true});
+        } else if(cas.kind==='cascade' && cas.plan){
+          this.cascadeFx.start(cas.plan,{reduced:this.reduced,winGlint:false});
+          if(!this.reduced){
+            // Schedule subtle GLASS bevel shards aligned with each cell's anomaly open timestamp!
+            const wave=[];
+            for(const idx of newly){
+              const delayMs=Math.round((cas.plan.openTimes.get(idx)??0)*1000);
+              wave.push({index:idx,delay:delayMs});
+            }
+            this.spawnOpenShards(wave,t);
+          }
+        }
+      } else if(!this.reduced && newly.length){
         const origin=newly[0],r=Math.floor(origin/this.cols),c=origin%this.cols;
         const wave=[];
         for(const i of newly){
@@ -853,7 +874,7 @@
         }
         this.spawnOpenShards(wave,t);
       }
-      if(Number.isInteger(event.hit) && this.cells[event.hit])this.startBlast(event.hit);
+      if(Number.isInteger(event.hit) && this.cells[event.hit]){this.stopCascade();this.startBlast(event.hit);}
       this.dirty=true;this.request();
     }
     spawnOpenShards(wave, now) {
@@ -1337,7 +1358,15 @@
     setVisible(value){this.visible=!!value;this.root.visible=this.visible;this.request();}
     setHover(i){if(i!==this.hover){this.hover=i;this.dirty=true;this.request();}}
     setSelection(i){if(i!==this.selected){this.selected=i;this.dirty=true;this.request();}}
-    skip(){this.tweens.clear();this.clearShards();this.stopBlast();this.dirty=true;this.request();}
+    stopCascade(){
+      if(this.cascadeFx?.isActive()){
+        this.cascadeFx.stop();
+        this.clearShards();
+        this.dirty=true;
+        this.request();
+      }
+    }
+    skip(){this.tweens.clear();this.clearShards();this.stopBlast();this.stopCascade();this.dirty=true;this.request();}
     cellOutline(i){
       const c=this.cells[i];if(!c)return;
       const w=this.cellW*.985,h=this.cellH*.985,s=clamp(this.unit*.022,1,3);
@@ -1370,6 +1399,7 @@
         const exposedMine=this.board.status==='lost' && cell.mine;
         const isBlastHit=!!(this.blast && !this.blast.still && this.blast.index===i);
         const blastAgeSec=isBlastHit ? Math.max(0,(now-this.blast.time)/1000) : 99;
+        const casLid=this.cascadeFx?.cellLidState(i,now) ?? null;
         if(isBlastHit && blastAgeSec<0.42){
           // 0–0.42s: hit cell glass lids pop crisply upward & flip outward on the exact 0ms beat
           const p=clamp(blastAgeSec/0.42,0,1);
@@ -1383,6 +1413,32 @@
             const flip=ep*(1.65+li*.22);
             this.place(leaf.mesh,c.x+leaf.c[0]*spread,c.y+leaf.c[1]*spread,
               zLift,popScale,popScale,1.08*(1-p*0.42),ep*(li%2?0.75:-0.75),dy*flip,-dx*flip);
+          }
+        } else if(casLid && casLid.mode!=='opened'){
+          if(casLid.mode==='closed'){
+            for(const leaf of this.leaves){
+              this.place(leaf.mesh,c.x,c.y,-this.thick*.82,1,1,1,0,0,0);
+            }
+          } else if(casLid.mode==='ufo-wobble' || casLid.mode==='ufo-spin' || casLid.mode==='ufo-suck'){
+            const sc=casLid.scale, lift=casLid.lift, spin=casLid.spin;
+            const cs=Math.cos(spin), sn=Math.sin(spin);
+            for(const leaf of this.leaves){
+              const ox=leaf.c[0]*0.12*sc, oy=leaf.c[1]*0.12*sc;
+              const rx=ox*cs-oy*sn, ry=ox*sn+oy*cs;
+              this.place(leaf.mesh,c.x+rx,c.y+ry,-this.thick*.82+lift,sc,sc,sc,spin,casLid.mode==='ufo-wobble'?0.18:0.26,0);
+            }
+          } else if(casLid.mode==='split'){
+            const phase=casLid.progress;
+            const tail=clamp((phase-.68)/.32,0,1);
+            const scale=1-.36*phase-.63*smooth(tail);
+            const slide=phase*1.18;
+            const lift=Math.sin(Math.PI*Math.min(1,phase*1.06))*this.unit*.115;
+            for(const leaf of this.leaves){
+              const [dx,dy]=leaf.dir;
+              const roll=Math.sin(Math.PI*phase)*.56;
+              this.place(leaf.mesh,c.x+leaf.c[0]*slide,c.y+leaf.c[1]*slide,
+                -this.thick*.82+lift-this.thick*.45*tail,scale,scale,1-.18*phase-.76*smooth(tail),0,dy*roll,-dx*roll);
+            }
           }
         } else if(!cell.open && !exposedMine || start!==undefined && f<1) {
           const phase=start===undefined?0:progress;
@@ -1399,13 +1455,14 @@
               -this.thick*.82+lift-this.thick*.45*tail,scale,scale,1-.18*phase-.76*smooth(tail),0,dy*roll,-dx*roll);
           }
         }
-        if(cell.open || exposedMine){
+        const casReady=!casLid || casLid.mode==='opened' || casLid.mode==='ufo-suck' || (casLid.mode==='split' && casLid.progress>.22);
+        if((cell.open || exposedMine) && casReady){
           // Leave the blown-open hit cell completely clear so the excavated charred crater & cracks stay visible straight through the breach!
           if(!isBlastHit){
             this.place(this.floorBatch,c.x,c.y,this.floor,this.cellW*.974,this.cellH*.974,.32);
           }
           if(exposedMine && !isBlastHit)this.label('mine',c,this.floor+.22);
-          else if(!exposedMine && cell.adjacent && f>.22)this.label(cell.adjacent,c,this.floor+.22,progress);
+          else if(!exposedMine && cell.adjacent && (casLid ? casReady : f>.22))this.label(cell.adjacent,c,this.floor+.22,casLid ? 1 : progress);
         }
         if(!cell.open && cell.mark==='flag')this.markers(c);
         if(!cell.open && cell.mark==='question')this.label('?',c,1.1);
@@ -1772,10 +1829,11 @@
     update(now){
       if(this.disposed||!this.visible||!this.board)return;
       this.updateGlyphYaw(now);
-      if(this.dirty||this.tweens.size)this.drawBoard(now);
+      const casRunning=this.cascadeFx?.update(now) ?? false;
+      if(this.dirty||this.tweens.size||casRunning)this.drawBoard(now);
       if(this.openShards.length)this.drawOpenShards(now);
       this.drawBlast(now);
-      if((this.tweens.size||this.openShards.length||(this.blast && !this.blast.still)) && !document.hidden)this.request();
+      if((this.tweens.size||this.openShards.length||casRunning||(this.blast && !this.blast.still)) && !document.hidden)this.request();
     }
     getCellPoint(i){
       const c=this.cells[i];if(!c||this.disposed)return null;
@@ -1831,6 +1889,9 @@
         cloudTop: this.cloudTop?.count || 0,
         summary: b?.summary || null
       };
+    }
+    cascadeDiagnostics(){
+      return this.cascadeFx?.diagnostics() ?? { active: false };
     }
     diagnostics() {
       return {revision:this.T.REVISION,visible:this.visible,fade:this.fade,rows:this.rows||0,cols:this.cols||0,

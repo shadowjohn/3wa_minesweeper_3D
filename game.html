@@ -7,19 +7,21 @@
   <title>台中城市踩地雷 3D</title>
   <link rel="stylesheet" href="/inc/javascript/easymap8/easymap.css">
   <link rel="stylesheet" href="world.css">
-  <link rel="stylesheet" href="game.css?v=mine3-blast-1">
+  <link rel="stylesheet" href="game.css?v=mine3-cascade-1">
   <link rel="stylesheet" href="access-board.css">
   <script defer src="/inc/javascript/easymap8/easymap.js"></script>
   <script defer src="game.js"></script>
   <script defer src="terrain-reference.js"></script>
+  <script defer src="cascade-director.js?v=mine3-cascade-1"></script>
+  <script defer src="cascade-fx.js?v=mine3-cascade-1"></script>
   <script defer src="city-native.js?v=mine3-blast-1"></script>
   <script defer src="district-buildings.js?v=mine3-full-1"></script>
   <script defer src="district-streets.js?v=mine3-blast-1"></script>
-  <script defer src="board-native.js?v=mine3-blast-1"></script>
-  <script defer src="world.js?v=mine3-blast-1"></script>
-  <script defer src="sound.js?v=mine3-blast-1"></script>
+  <script defer src="board-native.js?v=mine3-cascade-1"></script>
+  <script defer src="world.js?v=mine3-cascade-1"></script>
+  <script defer src="sound.js?v=mine3-cascade-1"></script>
   <script defer src="flat-board.js"></script>
-  <script defer src="app.js?v=mine3-blast-1"></script>
+  <script defer src="app.js?v=mine3-cascade-1"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -64,6 +66,7 @@
         <button type="button" id="street-angle" hidden>看東段 ↗</button>
         <select id="street-district" aria-label="切換街區" hidden><option value="">逛其他街區</option></select>
         <button type="button" id="skip" hidden><svg><use href="#i-next"/></svg>略過演出</button>
+        <button type="button" id="skip-cascade" hidden><svg><use href="#i-next"/></svg>略過異象</button>
       </div>
       <nav class="controls hud-panel" aria-label="棋局操作">
         <label class="level-select" for="difficulty"><span class="sr-only">難度</span><svg><use href="#i-grid"/></svg>

@@ -358,6 +358,94 @@
       this.lastCueSummary.peakVoices = this.peakVoices;
     }
 
+    // Four distinct original cinematic cascade anomaly cues (meteor, lightning, ufo, mage).
+    // Shares the exact same master compressor/limiter, MAX_VOICES cap, mute & pack system.
+    cascade(anomalyId = 'meteor', plan = null) {
+      const p = this.pack;
+      const rng = createRng(this.fxSeed + ':sfx-cascade:' + anomalyId + ':' + (plan?.originIndex ?? 0));
+      const pitch = 0.95 + rng() * 0.10;
+      const notes = [];
+      for (let i = 0; i < 6; i++) notes.push(+(0.95 + rng() * 0.12).toFixed(3));
+      this.lastCueSummary = {
+        pack: this.packId,
+        event: 'cascade:' + anomalyId,
+        fxSeed: this.fxSeed,
+        anomalyId,
+        pitchFactor: +pitch.toFixed(3),
+        notes,
+        activeVoices: this.sources.size,
+        peakVoices: this.peakVoices
+      };
+      if (!this.canPlay(() => this.cascade(anomalyId, plan))) return;
+      const now = this.context.currentTime;
+      if (anomalyId === 'meteor') {
+        // 0–0.35s: bright wind shimmer -> 0.35–0.85s: descending meteor whistle -> 0.86s: bright crystalline star impact -> 0.92–1.85s: sparkling fork chimes
+        this.grain(now, 2400 * pitch, 5200 * pitch, 0.34, 0.22, 'bandpass', 3.2, 2, 0.03);
+        this.tone(now + 0.34, 1480 * pitch, 420 * pitch, 0.52, 0.24, 'sine', 2, 0.04);
+        this.grain(now + 0.34, 3800 * pitch, 950 * pitch, 0.52, 0.28, 'bandpass', 2.0, 2, 0.02);
+        // Bright star-impact chime (clearly joyful, completely distinct from defeat BLAST boom!)
+        this.tone(now + 0.85, 587 * pitch, 294 * pitch, 0.34, 0.38, 'triangle', 3, 0.003);
+        this.tone(now + 0.85, 1175 * pitch, 1175 * pitch, 0.42, 0.28, 'sine', 3, 0.003);
+        this.grain(now + 0.85, p.crackBand[0], p.crackBand[1], 0.06, 0.42, 'bandpass', 2.6, 2, 0.002);
+        const scale = [587, 659, 784, 880, 1046, 1175, 1318];
+        for (let i = 0; i < 7; i++) {
+          const dt = 0.94 + i * 0.125 + rng() * 0.03;
+          const f = scale[i] * pitch;
+          this.tone(now + dt, f, f * 1.01, 0.16, 0.19 * (1 - i * 0.08), 'sine', 1, 0.003);
+          if (i % 2 === 0) this.grain(now + dt, f * 2.2, f * 1.2, 0.03, 0.14, 'highpass', 2.0, 1, 0.002);
+        }
+      } else if (anomalyId === 'lightning') {
+        // 0–0.35s: crisp static ozone crackle -> 0.36s: sharp electric snap -> 0.56s: delayed light rolling thunder (1 beat behind light!) -> branch snaps
+        this.grain(now, 6400 * pitch, 3200 * pitch, 0.28, 0.24, 'highpass', 3.5, 2, 0.01);
+        this.grain(now + 0.35, 5200 * pitch, 1100 * pitch, 0.12, 0.52, 'bandpass', 1.8, 3, 0.0015);
+        this.tone(now + 0.35, 1680 * pitch, 340 * pitch, 0.14, 0.26, 'sawtooth', 2, 0.002);
+        // Delayed lighter rolling thunder (~200ms after bolt, crisp mid-low — distinct from mine sub-bass explosion)
+        this.grain(now + 0.56, 380 * pitch, 110 * pitch, 0.95, 0.40, 'bandpass', 1.2, 2, 0.04);
+        this.tone(now + 0.58, 165 * pitch, 82 * pitch, 0.65, 0.22, 'triangle', 2, 0.03);
+        for (let i = 0; i < 6; i++) {
+          const dt = 0.46 + i * 0.15 + rng() * 0.04;
+          const f = (2400 + rng() * 2800) * pitch;
+          this.grain(now + dt, f, f * 0.5, 0.035, 0.24, 'bandpass', 2.6, 1, 0.002);
+          this.tone(now + dt, 880 + i * 110, 620 + i * 80, 0.055, 0.14, 'triangle', 1, 0.002);
+        }
+      } else if (anomalyId === 'ufo') {
+        // 0–0.6s: hovering hum -> 0.6–1.75s: sci-fi tractor shimmer & bubbly lifts -> 1.92s: comedic 2-spin straggler zip! -> 2.48s: warp blip
+        this.tone(now, 196 * pitch, 246 * pitch, 0.65, 0.16, 'sine', 2, 0.08);
+        this.tone(now + 0.60, 440 * pitch, 660 * pitch, 1.35, 0.20, 'sine', 2, 0.05);
+        this.tone(now + 0.62, 446 * pitch, 672 * pitch, 1.32, 0.14, 'triangle', 2, 0.05); // warm detuned vibrato
+        for (let i = 0; i < 6; i++) {
+          const dt = 0.70 + i * 0.17 + rng() * 0.03;
+          const f = (520 + i * 125) * pitch;
+          this.tone(now + dt, f, f * 1.48, 0.11, 0.18, 'sine', 1, 0.006);
+        }
+        // Comedic straggler double-spin & zip-up (1.92–2.38s)
+        this.tone(now + 1.92, 420 * pitch, 580 * pitch, 0.12, 0.22, 'triangle', 2, 0.004);
+        this.tone(now + 2.06, 480 * pitch, 680 * pitch, 0.12, 0.22, 'triangle', 2, 0.004);
+        this.tone(now + 2.22, 620 * pitch, 1860 * pitch, 0.24, 0.28, 'sine', 2, 0.004);
+        // Warp-away shrink blip (2.52s)
+        this.tone(now + 2.52, 1320 * pitch, 2640 * pitch, 0.18, 0.18, 'sine', 2, 0.004);
+      } else {
+        // mage: 0–0.55s swelling ethereal chant -> 0.55–1.50s rune harp arpeggio -> 1.52–1.76s HUSHED HALF-BEAT -> 1.78s golden butterfly bell bloom!
+        this.tone(now, 261.6 * pitch, 293.7 * pitch, 0.62, 0.18, 'sine', 2, 0.14);
+        this.tone(now + 0.04, 392.0 * pitch, 440.0 * pitch, 0.58, 0.14, 'triangle', 2, 0.14);
+        const harp = [392, 440, 523, 587, 659, 784];
+        for (let i = 0; i < harp.length; i++) {
+          const dt = 0.56 + i * 0.155;
+          const f = harp[i] * pitch;
+          this.tone(now + dt, f, f * 0.995, 0.18, 0.18, 'triangle', 2, 0.005);
+        }
+        // Deliberate hushed half-beat silence 1.52–1.76s, then golden butterfly bloom at 1.78s!
+        const bloom = [523, 659, 784, 1046, 1318, 1568];
+        for (let i = 0; i < bloom.length; i++) {
+          const dt = 1.78 + i * 0.085 + rng() * 0.025;
+          const f = bloom[i] * pitch;
+          this.tone(now + dt, f, f * 1.01, 0.34, 0.22 * (1 - i * 0.08), 'sine', 2, 0.004);
+        }
+      }
+      this.lastCueSummary.activeVoices = this.sources.size;
+      this.lastCueSummary.peakVoices = this.peakVoices;
+    }
+
     win() {
       const p = this.pack;
       this.lastCueSummary = { pack: this.packId, event: 'win', activeVoices: this.sources.size, peakVoices: this.peakVoices };

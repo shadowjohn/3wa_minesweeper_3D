@@ -43,7 +43,7 @@ button:focus-visible, summary:focus-visible, select:focus-visible, a:focus-visib
 .stats dt, .progress-row { font-size: 11px; font-weight: 650; color: var(--faint); letter-spacing: .07em; }
 .stats dt { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 svg use { pointer-events: none; }
-.stats svg, .controls svg, #skip svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.stats svg, .controls svg, #skip svg, #skip-cascade svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .stats svg { width: 13px; height: 13px; color: var(--mint); }
 .stats dd, #safe-count { font-family: "Cascadia Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
 .stats dd { font-size: clamp(21px,2.2vw,31px); margin: 3px 0 0; line-height: 1; white-space: nowrap; }
@@ -59,12 +59,13 @@ svg use { pointer-events: none; }
 #safe-count { white-space: nowrap; color: var(--ink); font-size: 11px; }
 .lower-hud { bottom: var(--bottom); left: max(var(--edge),env(safe-area-inset-left)); max-width: calc(100% - 2 * var(--edge)); pointer-events: none; }
 .feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 7px; }
-#status, #street-angle, #street-district, #skip { padding: 5px 10px; border-radius: 7px; background: #0c211eea; border: 1px solid var(--line); line-height: 1.45; font-size: 12px; }
+#status, #street-angle, #street-district, #skip, #skip-cascade { padding: 5px 10px; border-radius: 7px; background: #0c211eea; border: 1px solid var(--line); line-height: 1.45; font-size: 12px; }
 #status:empty { display: none; }
-#skip { pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; color: var(--warm); }
+#skip, #skip-cascade { pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; color: var(--warm); }
+#skip-cascade { color: var(--mint); }
 #street-angle, #street-district { pointer-events: auto; color: var(--mint); }
 #street-angle, #street-district { min-height: 36px; white-space: nowrap; }
-#skip svg { width: 15px; height: 15px; }
+#skip svg, #skip-cascade svg { width: 15px; height: 15px; }
 .controls { display: flex; align-items: center; gap: 3px; width: fit-content; padding: 4px; pointer-events: auto; }
 .controls > button, .controls > details > summary, .level-select {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;

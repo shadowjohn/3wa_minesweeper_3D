@@ -136,10 +136,12 @@
   const districtEnvelope={type:'Polygon',coordinates:[closedRing(bounds,.001)]};
 
   class MineWorld {
-    constructor(container,{onCell,onStatus,onStreetZoomOut,onBlastImpact}={}) {
+    constructor(container,{onCell,onStatus,onStreetZoomOut,onBlastImpact,onCascadeEnd}={}) {
       this.el=typeof container==='string'?document.querySelector(container):container;
       this.onCell=onCell;
       this.onStatus=onStatus;this.onStreetZoomOut=onStreetZoomOut;this.onBlastImpact=onBlastImpact;
+      this.onCascadeEnd=onCascadeEnd;
+      this.cascadeCam=null;this.lastCascadeInterrupt=false;
       this.el.classList.add('mine-world');
       this.el.tabIndex=0;
       this.el.setAttribute('aria-label','台中地圖棋盤。方向鍵選格，Enter 翻格，F 標記，空白鍵開周邊。');
@@ -167,7 +169,10 @@
       this.dayLastTick=0; this.dayLastEnvHour=-999;
       this.lightingState=computeDayNight(this.dayHour);
       this.onDayNight=null;
-      this.onVisibility=()=>{ this.dayLastTick=0; };
+      this.onVisibility=()=>{
+        this.dayLastTick=0;
+        if(document.hidden && this.cascadeCam) this.interruptCascade({keepCamera:false});
+      };
       document.addEventListener('visibilitychange',this.onVisibility);
       this.bindInput();
       this.observer=new ResizeObserver(()=>this.resize());
@@ -219,7 +224,7 @@
         if(this.board)this.nativeBoard.setBoard(this.board,{reducedMotion:this.reduced});
         this.installBuildings(before);
         this.applyDayNight(true);
-        this.dayNightFrame=()=>this.tickDayNight();
+        this.dayNightFrame=()=>{this.tickDayNight();this.tickCascadeCamera();};
         this.e8.getNativeContext().three.on('preRender',this.dayNightFrame);
         this.lastZoom=this.map.getZoom();
         this.map.on('move',()=>this.updateBoardFade());
@@ -363,6 +368,7 @@
       const isReset=this.board!==board;
       if(isReset){
         this.hover=-1;this.keyboardIndex=-1;this.lastPlayedIndex=-1;
+        this.interruptCascade({keepCamera:false,silent:true});
         this.cityStreet?.clearBlastReaction?.();
         this.districtStreets?.clearBlastReaction?.();
       }
@@ -371,7 +377,11 @@
       this.reduced=event.reducedMotion??matchMedia('(prefers-reduced-motion: reduce)').matches;
       const pauseStreet=event.pauseStreet??this.pauseStreet??false;
       this.nativeBoard?.setBoard(board,{...event,reducedMotion:this.reduced});
+      if(event.cascade?.kind==='cascade' && event.cascade.plan && !this.reduced && !this.streetActive){
+        this.startCascadeCamera(event.cascade.plan);
+      }
       if(Number.isInteger(event.hit)){
+        this.interruptCascade({keepCamera:false,silent:true});
         const hitLngLat=this.nativeBoard?.positionOf(event.hit)??null;
         if(hitLngLat && !this.reduced){
           const now=performance.now();
@@ -482,6 +492,7 @@
       this.el.closest?.('.game-shell')?.classList.toggle('is-street',!!this.streetActive);
     }
     home(animated=true){
+      this.interruptCascade({keepCamera:false,silent:true});
       this.streetActive=false;this.streetView=0;this.savedCamera=null;this.hover=-1;
       this.syncStreetShell();
       if(this.map)this.travel(this.cityView(),animated?980:0);
@@ -572,6 +583,7 @@
     }
     enterStreet(){
       if(!this.map||!this.nativeBoard)return false;
+      this.interruptCascade({keepCamera:false,silent:true});
       if(!this.streetActive)this.savedCamera={center:this.map.getCenter().toArray(),zoom:this.map.getZoom(),pitch:this.map.getPitch(),bearing:this.map.getBearing(),elevation:this.map.getCameraTargetElevation()};
       this.streetActive=true;this.streetView=0;this.hover=-1;this.keyboardIndex=-1;
       this.syncStreetShell();
@@ -607,7 +619,145 @@
       this.nativeBoard?.setSelection(this.keyboardIndex);
       this.map?.triggerRepaint();
     }
+    gridRCToLngLat(row,col){
+      const b=this.nativeBoard?.bounds||bounds;
+      const rows=this.rows||9, cols=this.cols||9;
+      const northing=lat=>Math.asinh(Math.tan(rad(lat)));
+      const latAt=y=>Math.atan(Math.sinh(y))/rad(1);
+      const top=northing(b.north), bot=northing(b.south);
+      return [
+        b.west+clamp((col+0.5)/cols,0.02,0.98)*(b.east-b.west),
+        latAt(top+clamp((row+0.5)/rows,0.02,0.98)*(bot-top))
+      ];
+    }
+    startCascadeCamera(plan){
+      if(!this.map||!this.nativeBoard||this.reduced||this.streetActive)return;
+      this.map.stop();
+      const c=this.map.getCenter();
+      const orig={
+        center:[c.lng,c.lat],
+        zoom:this.map.getZoom(),
+        pitch:this.map.getPitch(),
+        bearing:this.map.getBearing(),
+        elevation:this.map.getCameraTargetElevation()
+      };
+      const portrait=this.width<this.height;
+      const originLL=this.locationOf(plan.originIndex)||orig.center;
+      const centroidLL=this.gridRCToLngLat(plan.centroidRC[0],plan.centroidRC[1]);
+      const frontierLL=this.gridRCToLngLat(plan.frontierCentroidRC[0],plan.frontierCentroidRC[1]);
+      const stragglerLL=this.locationOf(plan.stragglerIndex)||centroidLL;
+      const branchMidIdx=plan.mainBranch?.[Math.min(plan.mainBranch.length-1,Math.floor(plan.mainBranch.length*0.62))]??plan.originIndex;
+      const branchMidLL=this.locationOf(branchMidIdx)||centroidLL;
+
+      const span=Math.max(this.nativeBoard.cellW,this.nativeBoard.cellH);
+      const baseDist=clamp(span*(portrait?4.6:3.2),320,portrait?690:540);
+      const safeShot=(ll,h,brg,pitch,dist)=>{
+        const s=this.shot(ll,h,brg,clamp(pitch,38,65.2),dist);
+        return {
+          center:Array.isArray(s.center)?s.center:[s.center.lng,s.center.lat],
+          zoom:clamp(s.zoom,13.5,19.2),
+          pitch:clamp(s.pitch,35,65.2),
+          bearing:s.bearing,
+          elevation:s.elevation
+        };
+      };
+
+      const aid=plan.anomalyId;
+      let keys;
+      if(aid==='meteor'){
+        keys=[
+          {t:0.00, cam:orig},
+          {t:0.35, cam:safeShot(originLL,22,orig.bearing-4,Math.min(64,orig.pitch+1.5),baseDist*1.08)},
+          {t:0.88, cam:safeShot(originLL,30,orig.bearing-(portrait?10:17),65.0,baseDist*0.92)},
+          {t:1.68, cam:safeShot(branchMidLL,22,orig.bearing-(portrait?5:9),64.0,baseDist*1.02)},
+          {t:2.58, cam:orig}
+        ];
+      } else if(aid==='lightning'){
+        keys=[
+          {t:0.00, cam:orig},
+          {t:0.34, cam:safeShot(originLL,16,orig.bearing+(portrait?8:15),64.8,baseDist*0.92)},
+          {t:1.36, cam:safeShot(frontierLL,22,orig.bearing+(portrait?4:7),63.6,baseDist*1.04)},
+          {t:2.18, cam:orig}
+        ];
+      } else if(aid==='ufo'){
+        keys=[
+          {t:0.00, cam:orig},
+          {t:0.58, cam:safeShot(originLL,20,orig.bearing-7,63.8,baseDist*1.12)},
+          {t:1.52, cam:safeShot(centroidLL,38,orig.bearing-(portrait?12:20),65.2,baseDist*1.02)},
+          {t:2.24, cam:safeShot(stragglerLL,28,orig.bearing-10,64.2,baseDist*1.08)},
+          {t:2.98, cam:orig}
+        ];
+      } else {
+        // mage: gentle orbital contour pass (narrower on mobile portrait!)
+        keys=[
+          {t:0.00, cam:orig},
+          {t:0.55, cam:safeShot(originLL,24,orig.bearing+(portrait?5:8),63.8,baseDist*1.06)},
+          {t:1.52, cam:safeShot(centroidLL,24,orig.bearing+(portrait?14:25),63.4,baseDist*1.12)},
+          {t:2.12, cam:safeShot(frontierLL,26,orig.bearing+(portrait?6:11),63.0,baseDist*1.10)},
+          {t:2.78, cam:orig}
+        ];
+      }
+      this.lastCascadeInterrupt=false;
+      this.cascadeCam={startMs:performance.now(),duration:plan.duration,orig,keys,anomalyId:aid};
+      this.map.triggerRepaint();
+    }
+    tickCascadeCamera(){
+      const cc=this.cascadeCam;
+      if(!cc||!this.alive||!this.map||document.hidden)return;
+      const sec=Math.max(0,(performance.now()-cc.startMs)/1000);
+      if(sec>=cc.duration){
+        const orig=cc.orig;
+        this.cascadeCam=null;
+        this.map.jumpTo({center:orig.center,zoom:orig.zoom,pitch:orig.pitch,bearing:orig.bearing,elevation:orig.elevation});
+        this.onCascadeEnd?.({interrupted:false,anomalyId:cc.anomalyId});
+        return;
+      }
+      const keys=cc.keys;
+      let a=keys[0], b=keys[keys.length-1];
+      for(let i=0;i<keys.length-1;i++){
+        if(sec>=keys[i].t && sec<=keys[i+1].t){ a=keys[i]; b=keys[i+1]; break; }
+      }
+      const span=Math.max(1e-4,b.t-a.t);
+      const u=smoothstep(0,1,(sec-a.t)/span);
+      // Shortest-angle bearing interpolation
+      let db=((b.cam.bearing-a.cam.bearing+540)%360)-180;
+      const pose={
+        center:[lerp(a.cam.center[0],b.cam.center[0],u), lerp(a.cam.center[1],b.cam.center[1],u)],
+        zoom:lerp(a.cam.zoom,b.cam.zoom,u),
+        pitch:lerp(a.cam.pitch,b.cam.pitch,u),
+        bearing:a.cam.bearing+db*u,
+        elevation:lerp(a.cam.elevation,b.cam.elevation,u)
+      };
+      this.map.jumpTo(pose);
+      this.map.triggerRepaint();
+    }
+    interruptCascade({keepCamera=true,silent=false}={}){
+      const wasActive=!!(this.cascadeCam || this.nativeBoard?.cascadeFx?.isActive());
+      if(!wasActive)return false;
+      const aid=this.cascadeCam?.anomalyId ?? this.nativeBoard?.cascadeFx?.active?.plan?.anomalyId ?? null;
+      const orig=this.cascadeCam?.orig ?? null;
+      this.cascadeCam=null;
+      this.lastCascadeInterrupt=true;
+      if(!keepCamera && orig && this.map){
+        this.map.jumpTo({center:orig.center,zoom:orig.zoom,pitch:orig.pitch,bearing:orig.bearing,elevation:orig.elevation});
+      }
+      this.nativeBoard?.stopCascade();
+      if(!silent)this.onCascadeEnd?.({interrupted:true,anomalyId:aid});
+      return true;
+    }
+    isCascadeActive(){
+      return !!(this.cascadeCam || this.nativeBoard?.cascadeFx?.isActive());
+    }
+    cascadeDiagnostics(){
+      return {
+        cameraActive:!!this.cascadeCam,
+        lastInterrupted:this.lastCascadeInterrupt,
+        fx:this.nativeBoard?.cascadeDiagnostics?.()??{active:false},
+        camera:this.cameraState()
+      };
+    }
     skip(){
+      this.interruptCascade({keepCamera:true,silent:true});
       this.nativeBoard?.skip();
       this.cityStreet?.clearBlastReaction?.();
       this.districtStreets?.clearBlastReaction?.();
@@ -620,15 +770,20 @@
       const cancel=()=>{clearTimeout(this.hold); this.hold=0; this.press=null;};
       const gesture=(name,handler)=>this.host.addEventListener(name,handler,{capture:true,passive:true,signal});
       gesture('wheel',e=>{
+        if(this.isCascadeActive()&&!control(e)&&e.deltaY!==0)this.interruptCascade({keepCamera:true});
         if(this.streetActive&&!control(e)&&e.deltaY!==0)this.streetZoomInput=e.deltaY>0;
       });
       let pinchDistance=0;
       const spread=touches=>touches.length===2
         ?Math.hypot(touches[0].clientX-touches[1].clientX,touches[0].clientY-touches[1].clientY):0;
-      gesture('touchstart',e=>{pinchDistance=spread(e.touches);});
+      gesture('touchstart',e=>{
+        pinchDistance=spread(e.touches);
+        if(this.isCascadeActive()&&e.touches.length>=2)this.interruptCascade({keepCamera:true});
+      });
       gesture('touchmove',e=>{
         const distance=spread(e.touches);
         const delta=distance-pinchDistance;
+        if(this.isCascadeActive()&&e.touches.length>=2&&Math.abs(delta)>.25)this.interruptCascade({keepCamera:true});
         if(this.streetActive&&pinchDistance&&distance&&Math.abs(delta)>.25)this.streetZoomInput=delta<0;
         pinchDistance=distance;
       });
@@ -654,7 +809,10 @@
       listen(this.el,'mousedown',e=>{if(this.press&&e.buttons===3)this.press.chord=true;});
       listen(this.el,'pointermove',e=>{
         const p=pos(e);
-        if(this.press && Math.hypot(p.x-this.press.p.x,p.y-this.press.p.y)>6) cancel();
+        if(this.press && Math.hypot(p.x-this.press.p.x,p.y-this.press.p.y)>6){
+          if(this.isCascadeActive())this.interruptCascade({keepCamera:true});
+          cancel();
+        }
         const i=e.pointerType==='mouse'&&!e.buttons&&!control(e)?this.hitAt(p):-1;
         if(i!==this.hover){this.hover=i;this.host.style.cursor=i>=0?'pointer':'';this.request();}
       });
