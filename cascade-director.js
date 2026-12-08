@@ -298,12 +298,13 @@
   }
 
   class CascadeDirector {
-    constructor({ fxSeed, forcedAnomaly } = {}) {
+    constructor({ fxSeed, forcedAnomaly, firstAnomaly } = {}) {
       const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
       this.fxSeed = String(fxSeed ?? params?.get('fxSeed') ?? ('cas-' + Date.now() + '-' + Math.floor(Math.random() * 1e6)));
       this.rng = createRng(this.fxSeed + ':bag');
       const urlAnom = (forcedAnomaly ?? params?.get('anomaly') ?? '').toLowerCase();
       this.forcedAnomaly = ANOMALIES[urlAnom] ? urlAnom : null;
+      this.firstAnomaly = ANOMALY_IDS.includes(firstAnomaly) ? firstAnomaly : null;
       this.bag = [];
       this.lastDrawn = null;
       this.drawHistory = [];
@@ -343,8 +344,10 @@
           const j = Math.floor(this.rng() * (i + 1));
           [next[i], next[j]] = [next[j], next[i]];
         }
-        // Prevent consecutive repeat across bag refill boundaries
-        if (this.lastDrawn && next[0] === this.lastDrawn) {
+        if (!this.lastDrawn && this.firstAnomaly) {
+          const first = next.indexOf(this.firstAnomaly);
+          [next[0], next[first]] = [next[first], next[0]];
+        } else if (this.lastDrawn && next[0] === this.lastDrawn) {
           const swap = 1 + Math.floor(this.rng() * (next.length - 1));
           [next[0], next[swap]] = [next[swap], next[0]];
         }

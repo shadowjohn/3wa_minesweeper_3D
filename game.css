@@ -138,20 +138,18 @@ svg use { pointer-events: none; }
   border-color: rgba(255, 199, 131, .82);
   box-shadow: 0 0 18px rgba(255, 142, 54, .28);
 }
-@media (prefers-reduced-motion: reduce) {
-  @keyframes blast-soft-jolt {
-    40% { transform: translateX(2px); }
-  }
-  .game-shell.is-blast-shake:not(.full-motion) #world canvas,
-  .game-shell.is-blast-shake:not(.full-motion) .mast,
-  .game-shell.is-blast-shake:not(.full-motion) .telemetry {
-    animation: blast-soft-jolt 160ms ease-out;
-  }
-  .game-shell.is-blast-shake .telemetry,
-  .game-shell.is-blast-shake .mast {
-    border-color: rgba(255, 199, 131, .82);
-    box-shadow: 0 0 18px rgba(255, 142, 54, .28);
-  }
+@keyframes blast-soft-jolt {
+  40% { transform: translateX(2px); }
+}
+.is-blast-shake.is-blast-gentle #world canvas,
+.is-blast-shake.is-blast-gentle .mast,
+.is-blast-shake.is-blast-gentle .telemetry {
+  animation: blast-soft-jolt 160ms ease-out;
+}
+.is-blast-shake.is-blast-gentle .telemetry,
+.is-blast-shake.is-blast-gentle .mast {
+  border-color: rgba(255, 199, 131, .82);
+  box-shadow: 0 0 18px rgba(255, 142, 54, .28);
 }
 .game-shell.is-street .mast {
   padding: 7px 12px;

@@ -4,20 +4,21 @@
   const params = new URLSearchParams(location.search);
   const level = el('difficulty');
   if ([...level.options].some(o => o.value === params.get('difficulty'))) level.value = params.get('difficulty');
+  const homeOpening = level.value === 'beginner' && !params.has('seed') && !params.has('anomaly');
   const seed = params.has('seed') ? params.get('seed').slice(0, 80) : undefined;
   const fxSeed = params.has('fxSeed') ? params.get('fxSeed').slice(0, 80) : undefined;
-  let game = new MineGame(level.value, seed);
+  let game = new MineGame(level.value, homeOpening ? 'E8-FX-4' : seed);
   let markMode = false, planar = false, street = false, transition = 0;
   let gainTimeout, resultTimeout, shakeDelayTimer, shakeClearTimer;
   let sessionEnded = false, roundToken = 1, roundCount = 1, lastRestartMs = 0;
   let shakeEnabled = params.get('shake') !== '0' && params.get('shake') !== 'false';
   const shell = document.querySelector('.game-shell');
-  const fullMotion = params.get('motion') === 'full';
-  shell.classList.toggle('full-motion', fullMotion);
+  const motion = params.get('motion') ?? (homeOpening ? 'full' : 'system');
+  const fullMotion = motion === 'full';
   const reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-  const isReducedMotion = () => !fullMotion && !!reducedMotionQuery?.matches;
+  const isReducedMotion = () => motion === 'reduce' || (!fullMotion && !!reducedMotionQuery?.matches);
   const sound = new MineSound({ fxSeed });
-  const cascade = window.CascadeDirector ? new window.CascadeDirector({ fxSeed }) : null;
+  const cascade = window.CascadeDirector ? new window.CascadeDirector({ fxSeed, firstAnomaly: homeOpening ? 'mage' : null }) : null;
   // Install before the map's capture-phase input so even the first flip can sound.
   const primeSound = event => {
     if (!sound.enabled || sound.context?.state === 'running' || !event.isTrusted || event.composedPath().includes(el('audio'))) return;
@@ -55,7 +56,7 @@
     clearTimeout(shakeDelayTimer);
     clearTimeout(shakeClearTimer);
     shakeDelayTimer = shakeClearTimer = null;
-    shell?.classList.remove('is-blast-shake', 'is-blast-static');
+    shell?.classList.remove('is-blast-shake', 'is-blast-static', 'is-blast-gentle');
   }
 
   function triggerBlastUi(token) {
@@ -69,6 +70,7 @@
     shakeDelayTimer = setTimeout(() => {
       if (token !== roundToken || !sessionEnded) return;
       shell?.classList.remove('is-blast-shake');
+      shell?.classList.toggle('is-blast-gentle', isReducedMotion());
       void shell?.offsetWidth;
       shell?.classList.add('is-blast-shake');
       shakeClearTimer = setTimeout(() => {
@@ -420,7 +422,14 @@
     restart: (replay = false, opts = {}) => restart(replay, opts)
   };
   world.ready.then(ready => {
-    if (ready) return;
+    if (ready) {
+      if (homeOpening && roundCount === 1 && game.status === 'ready' && !street && !planar) {
+        world.keyboardIndex = Math.floor(game.cells.length / 2);
+        world.request();
+        status(isReducedMotion() ? '點中央亮框，連開 44 格' : '點中央亮框，召喚法師');
+      }
+      return;
+    }
     el('street-toggle').disabled = true;
     el('detail-shot').disabled = true;
     el('home').disabled = true;
