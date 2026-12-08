@@ -1,33 +1,53 @@
-/* Original synthesized cues. The audio device is opened by the sound switch. */
+/* Original synthesized cues. Open the audio device inside a user gesture. */
 class MineSound {
   constructor() {
-    this.enabled = false;
+    this.supported = !!(window.AudioContext || window.webkitAudioContext);
+    this.enabled = this.supported;
     this.sources = new Set();
-    this.generation = 0;
+    this.pending = null;
   }
 
-  async setEnabled(enabled) {
-    const generation = ++this.generation;
-    this.enabled = false;
-    this.stop();
-    if (!enabled) return false;
-    const Audio = window.AudioContext || window.webkitAudioContext;
-    if (!Audio) return false;
-    if (!this.context) {
-      this.context = new Audio();
-      this.master = this.context.createGain();
-      this.master.gain.value = 0.48;
-      this.master.connect(this.context.destination);
-      const length = Math.floor(this.context.sampleRate * 1.5);
-      this.noise = this.context.createBuffer(1, length, this.context.sampleRate);
-      const samples = this.noise.getChannelData(0);
-      for (let i = 0; i < length; i++) samples[i] = Math.random() * 2 - 1;
+  setEnabled(enabled) {
+    this.enabled = this.supported && enabled;
+    if (!this.enabled) this.stop();
+  }
+
+  async unlock() {
+    if (!this.enabled) return false;
+    try {
+      if (!this.context || this.context.state === 'closed') {
+        const Audio = window.AudioContext || window.webkitAudioContext;
+        const ctx = new Audio();
+        this.master = ctx.createGain();
+        this.master.gain.value = 0.48;
+        this.master.connect(ctx.destination);
+        this.noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 1.5), ctx.sampleRate);
+        const samples = this.noise.getChannelData(0);
+        for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+        this.context = ctx;
+      }
+      if (this.context.state !== 'running') {
+        this.resuming ??= this.context.resume().finally(() => { this.resuming = null; });
+        await this.resuming;
+      }
+      if (!this.enabled || this.context.state !== 'running') return false;
+      const cue = this.pending;
+      this.pending = null;
+      cue?.();
+      return true;
+    } catch {
+      this.pending = null;
+      return false;
     }
-    await this.context.resume();
-    if (generation !== this.generation) return false;
-    this.enabled = this.context.state === 'running';
-    if (this.enabled) this.click();
-    return this.enabled;
+  }
+
+  canPlay(cue) {
+    if (!this.enabled) return false;
+    if (this.context?.state === 'running') return true;
+    // Keep the current board action while the device opens. A later action
+    // supersedes it; muting or leaving the tab clears it.
+    this.pending = cue;
+    return false;
   }
 
   voice(source, endNode, when, duration, volume) {
@@ -67,7 +87,7 @@ class MineSound {
   }
 
   click(count = 1) {
-    if (!this.enabled) return;
+    if (!this.canPlay(() => this.click(count))) return;
     const now = this.context.currentTime;
     this.grain(now, 2400, 750, 0.065, 0.52, 'bandpass');
     this.tone(now, 440, 178, 0.085, 0.25, 'triangle');
@@ -79,7 +99,7 @@ class MineSound {
   }
 
   impact() {
-    if (!this.enabled) return;
+    if (!this.canPlay(() => this.impact())) return;
     this.stop();
     const now = this.context.currentTime;
     this.grain(now, 4800, 140, 1.12, 0.72, 'lowpass');
@@ -88,13 +108,14 @@ class MineSound {
   }
 
   win() {
-    if (!this.enabled) return;
+    if (!this.canPlay(() => this.win())) return;
     const now = this.context.currentTime;
     [392, 494, 587, 784].forEach((note, i) =>
       this.tone(now + i * 0.115, note, note, 0.24, 0.42));
   }
 
   stop() {
+    this.pending = null;
     for (const source of this.sources) {
       try { source.stop(); } catch { /* Source already ended. */ }
     }

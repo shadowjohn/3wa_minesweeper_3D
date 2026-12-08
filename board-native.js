@@ -190,10 +190,10 @@
         return {x:(this.xEdges[x]+this.xEdges[x+1])/2,y:(this.yEdges[y]+this.yEdges[y+1])/2};
       });
       const basic=v=>this.material('MeshBasicMaterial',v);
-      const glassFace=['#549d91','#357e78','#6ea79a','#4b8f82'];
+      const glassFace=['#439f90','#3b9388','#55a99a','#469e8e'];
       const inner=.972, halfW=this.cellW*.5*inner,halfH=this.cellH*.5*inner;
       const corners=[[halfW,-halfH],[-halfW,-halfH],[-halfW,halfH],[halfW,halfH]];
-      const seam=this.unit*.007;
+      const seam=this.unit*.004;
       this.leaves=corners.map((corner,i)=>{
         const next=corners[(i+1)%4];
         const c=[(corner[0]+next[0])*.5,(corner[1]+next[1])*.5];
@@ -203,15 +203,19 @@
         const geo=this.geometry(new T.ExtrudeGeometry(polygon(T,[center,a,d]),{
           depth:this.thick*.64,bevelEnabled:true,bevelThickness:this.thick*.18,
           bevelSize:seam*.62,bevelSegments:1,curveSegments:1}));
-        const cap=basic({color:glassFace[i],transparent:true,opacity:.34,depthWrite:false,
+        const cap=basic({color:glassFace[i],transparent:true,opacity:.25,depthWrite:false,
           side:T.DoubleSide,forceSinglePass:true});
-        const edge=basic({color:i===1?'#adc9b6':'#79a99e',transparent:true,opacity:.64,depthWrite:false,side:T.DoubleSide,forceSinglePass:true});
+        const edge=basic({color:'#a2d8c9',transparent:true,opacity:.38,depthWrite:false,side:T.DoubleSide,forceSinglePass:true});
         return {mesh:this.batch('glass-leaf-'+i,geo,[cap,edge],n,5),c,dir:[Math.sign(c[0]),Math.sign(c[1])]};
       });
       const cube=this.geometry(new T.BoxGeometry(1,1,1));
       const metal=basic({color:'#657b79'});
       const rails=basic({color:'#9baea4',transparent:true,opacity:.77,depthWrite:false});
       this.rails=this.batch('neutral-bearing-rails',cube,rails,this.rows+this.cols+6,2);
+      this.seams=this.batch('glass-rim-grid',cube,
+        basic({color:'#9ee3ce',transparent:true,opacity:.63,depthWrite:false}),this.rows+this.cols+2,6);
+      this.frameRim=this.batch('glass-board-silhouette',cube,
+        basic({color:'#67ffda',transparent:true,opacity:.91,depthWrite:false}),4,6);
       this.piers=this.batch('posts-to-H0',cube,metal,24);
       this.latches=this.batch('corner-mounts',cube,basic({color:'#cccfb5'}),(this.rows+1)*(this.cols+1),2);
       this.floorBatch=this.batch('exposed-cell-floor',cube,basic({color:'#bcd9c5',transparent:true,opacity:.15,depthWrite:false}),n,2);
@@ -245,6 +249,13 @@
       const width=clamp(this.unit*.0105,.48,1.9),s=width*1.65;
       for(const x of this.xEdges)this.place(this.rails,x,(y0+y1)/2,z,width,this.h,.62);
       for(const y of this.yEdges)this.place(this.rails,(x0+x1)/2,y,z,this.w,width,.62);
+      // The floor rails support opened cells. A thin rim above them reads as a
+      // square grid at skyline distance, while the four split caps stay visible near it.
+      const rim=clamp(this.unit*.0052,.25,.88),rimZ=.28;
+      for(const x of this.xEdges)this.place(this.seams,x,(y0+y1)/2,rimZ,rim,this.h,.28);
+      for(const y of this.yEdges)this.place(this.seams,(x0+x1)/2,y,rimZ,this.w,rim,.28);
+      for(const x of [x0,x1])this.place(this.frameRim,x,(y0+y1)/2,rimZ+.17,width*1.38,this.h,.35);
+      for(const y of [y0,y1])this.place(this.frameRim,(x0+x1)/2,y,rimZ+.17,this.w,width*1.38,.35);
       for(const x of this.xEdges)for(const y of this.yEdges)this.place(this.latches,x,y,-this.thick*.76,s,s,.40);
       const xs=[x0,(x0+x1)/2,x1],ys=[y0,(y0+y1)/2,y1];
       const shaftHeight=elevation+this.floor;
@@ -253,7 +264,7 @@
         this.place(this.piers,x,y,-elevation+shaftHeight*.5,width*1.65,width*1.65,shaftHeight);
         this.place(this.piers,x,y,-elevation+.35,width*4,width*4,.7);
       }
-      for(const m of [this.rails,this.piers,this.latches])m.instanceMatrix.needsUpdate=true;
+      for(const m of [this.rails,this.seams,this.frameRim,this.piers,this.latches])m.instanceMatrix.needsUpdate=true;
     }
     makeImpact() {
       const T=this.T;

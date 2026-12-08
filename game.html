@@ -7,17 +7,19 @@
   <title>台中城市踩地雷 3D</title>
   <link rel="stylesheet" href="/inc/javascript/easymap8/easymap.css">
   <link rel="stylesheet" href="world.css">
-  <link rel="stylesheet" href="game.css?v=mine3-1">
+  <link rel="stylesheet" href="game.css?v=mine3-audio-1">
   <link rel="stylesheet" href="access-board.css">
   <script defer src="/inc/javascript/easymap8/easymap.js"></script>
   <script defer src="game.js"></script>
   <script defer src="terrain-reference.js"></script>
   <script defer src="city-native.js?v=mine3-1"></script>
-  <script defer src="board-native.js?v=mine3-1"></script>
-  <script defer src="world.js?v=mine3-1"></script>
-  <script defer src="sound.js"></script>
+  <script defer src="district-buildings.js?v=mine3-full-1"></script>
+  <script defer src="district-streets.js?v=mine3-full-1"></script>
+  <script defer src="board-native.js?v=mine3-full-1"></script>
+  <script defer src="world.js?v=full-2"></script>
+  <script defer src="sound.js?v=mine3-audio-1"></script>
   <script defer src="flat-board.js"></script>
-  <script defer src="app.js?v=mine3-1"></script>
+  <script defer src="app.js?v=mine3-audio-1"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -60,8 +62,8 @@
       <div class="feedback">
         <span id="status" role="status">點選第一格開始</span>
         <button type="button" id="street-angle" hidden>看東段 ↗</button>
+        <select id="street-district" aria-label="切換街區" hidden><option value="">逛其他街區</option></select>
         <button type="button" id="skip" hidden><svg><use href="#i-next"/></svg>略過演出</button>
-        <button type="button" id="full-motion" hidden>開啟完整動態</button>
       </div>
       <nav class="controls hud-panel" aria-label="棋局操作">
         <label class="level-select" for="difficulty"><span class="sr-only">難度</span><svg><use href="#i-grid"/></svg>
@@ -80,20 +82,19 @@
               <div><dt>翻格</dt><dd>點一下安全格，空白區會連開。</dd></div>
               <div><dt>標記</dt><dd>右鍵、長按或開啟標記模式，依序切換旗、問號、空白。</dd></div>
               <div><dt>周邊開格</dt><dd>鄰旗已足時，點已開數字或按中鍵。錯旗仍會踩雷。</dd></div>
-              <div><dt>移動地圖</dt><dd>拖曳平移，滾輪或雙指縮放。</dd></div>
+              <div><dt>移動地圖</dt><dd>拖曳平移，滾輪或雙指縮放。街景拉遠到棋盤高度即可繼續玩。</dd></div>
             </dl>
             <div class="preferences">
               <button type="button" id="detail-shot"><span>近看格蓋</span>↗</button>
               <button type="button" id="board-access" aria-pressed="false"><span>平面鍵盤棋盤</span><i></i></button>
-              <button type="button" id="audio" aria-pressed="false"><span>音效</span><i></i></button>
-              <button type="button" id="motion" aria-pressed="false"><span>減少動態</span><i></i></button>
+              <button type="button" id="audio" aria-pressed="true"><span>音效</span><i></i></button>
             </div>
             <a href="index.html">查看第一階段概念畫面 ↗</a>
           </section>
         </details>
       </nav>
     </div>
-    <div class="source" id="credit">EasyMap 8 · MINE3 夏綠地樣板</div>
+    <div class="source" id="credit">EasyMap 8 · 七期街廓</div>
   </main>
   <noscript>請啟用 JavaScript 以載入台中棋盤。</noscript>
 </body>

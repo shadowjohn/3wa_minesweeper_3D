@@ -1,0 +1,5 @@
+# Locally supplied district extracts include building footprints from licensed sources.
+/full-city/nw.json
+/full-city/ne.json
+/full-city/sw.json
+/full-city/se.json

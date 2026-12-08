@@ -59,11 +59,11 @@ svg use { pointer-events: none; }
 #safe-count { white-space: nowrap; color: var(--ink); font-size: 11px; }
 .lower-hud { bottom: var(--bottom); left: max(var(--edge),env(safe-area-inset-left)); max-width: calc(100% - 2 * var(--edge)); pointer-events: none; }
 .feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 7px; }
-#status, #street-angle, #skip, #full-motion { padding: 5px 10px; border-radius: 7px; background: #0c211eea; border: 1px solid var(--line); line-height: 1.45; font-size: 12px; }
+#status, #street-angle, #street-district, #skip { padding: 5px 10px; border-radius: 7px; background: #0c211eea; border: 1px solid var(--line); line-height: 1.45; font-size: 12px; }
 #status:empty { display: none; }
 #skip { pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; color: var(--warm); }
-#street-angle, #full-motion { pointer-events: auto; color: var(--mint); }
-#street-angle { min-height: 36px; white-space: nowrap; }
+#street-angle, #street-district { pointer-events: auto; color: var(--mint); }
+#street-angle, #street-district { min-height: 36px; white-space: nowrap; }
 #skip svg { width: 15px; height: 15px; }
 .controls { display: flex; align-items: center; gap: 3px; width: fit-content; padding: 4px; pointer-events: auto; }
 .controls > button, .controls > details > summary, .level-select {
@@ -144,4 +144,3 @@ noscript { position: fixed; inset: 40% auto auto 5%; background: var(--panel); p
   .progress-row { margin-top: 4px; }
   .drawer { max-height: 65dvh; }
 }
-.quiet-motion .outcome { animation: none; }

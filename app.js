@@ -7,21 +7,23 @@
   const seed = params.has('seed') ? params.get('seed').slice(0, 80) : undefined;
   let game = new MineGame(level.value, seed);
   let markMode = false, planar = false, street = false, transition = 0;
-  const systemMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const motionKey = 'e8-mine2-motion';
-  let motionChoice;
-  try {
-    const stored = localStorage.getItem(motionKey);
-    if (stored === 'full' || stored === 'reduced') motionChoice = stored;
-  } catch { /* The page still works when browser storage is disabled. */ }
-  let reduced;
   let gainTimeout, resultTimeout, sessionEnded = false;
   const sound = new MineSound();
+  // Install before the map's capture-phase input so even the first flip can sound.
+  const primeSound = event => {
+    if (!sound.enabled || sound.context?.state === 'running' || !event.isTrusted || event.composedPath().includes(el('audio'))) return;
+    if (event.type === 'pointerdown' && event.pointerType !== 'mouse') return;
+    if (event.type === 'keydown' && (event.key === 'Escape' || event.ctrlKey || event.metaKey || event.altKey)) return;
+    if (navigator.userActivation && !navigator.userActivation.isActive) return;
+    sound.unlock();
+  };
+  for (const name of ['pointerdown', 'pointerup', 'keydown', 'click']) window.addEventListener(name, primeSound, true);
   const flat = new FlatBoard(el('accessible-board'), action);
   const status = text => { el('status').textContent = text; };
   const pressed = (id, value) => el(id).setAttribute('aria-pressed', String(value));
   const world = new MineWorld(el('world'), {
     onCell: (index, intent) => { if (!planar && !street) action(index, intent); },
+    onStreetZoomOut: resetStreetControls,
     onStatus: (text, severity) => {
       if (!street && !planar && (severity === 'warning' || game.status === 'ready')) status(text);
     }
@@ -47,24 +49,6 @@
     el('result').hidden = false;
   }
 
-  function applyMotion() {
-    reduced = motionChoice ? motionChoice === 'reduced' : systemMotion.matches;
-    document.body.classList.toggle('quiet-motion', reduced);
-    pressed('motion', reduced);
-    el('full-motion').hidden = !reduced;
-    // System preferences tame flashy effects. Traffic pauses only if the player
-    // explicitly chooses reduced motion in the game.
-    world.setBoard(game, {reducedMotion: reduced, pauseStreet: motionChoice === 'reduced'});
-    if (reduced && sessionEnded && !el('skip').hidden) finish();
-  }
-
-  function chooseMotion(choice) {
-    motionChoice = choice;
-    try { localStorage.setItem(motionKey, choice); } catch { /* Use the in-page choice. */ }
-    applyMotion();
-    status(reduced ? '已減少動態，暫停車輛與行人' : '已開啟完整動態');
-  }
-
   function action(index, intent) {
     if (sessionEnded || street || !game.isActiveCell(index)) return;
     let move = intent;
@@ -75,7 +59,7 @@
     if (!['open', 'mark', 'chord'].includes(move)) return;
     const oldMark = game.cells[index].mark;
     const change = game[move](index);
-    world.setBoard(game, {...change, reducedMotion: reduced});
+    world.setBoard(game, {...change, reducedMotion: false});
     hud();
     if (move === 'mark' && oldMark !== game.cells[index].mark) {
       sound.click();
@@ -100,7 +84,7 @@
         sound.impact();
         status('棋盤觸雷');
       }
-      if (reduced || planar) finish();
+      if (planar) finish();
       else {
         el('skip').hidden = false;
         resultTimeout = setTimeout(finish, game.status === 'lost' ? 1800 : 680);
@@ -110,11 +94,17 @@
 
   function leaveStreet() {
     if (!street) return;
+    world.leaveStreet();
+    resetStreetControls();
+  }
+
+  function resetStreetControls() {
+    if (!street) return;
     transition++;
     street = false;
-    world.leaveStreet();
     el('street-toggle').querySelector('span').textContent = '看街景';
     el('street-angle').hidden = true;
+    el('street-district').hidden = true;
     el('detail-shot').hidden = false;
     pressed('street-toggle', false);
     status('已回到棋盤');
@@ -136,6 +126,7 @@
   function updateStreetHud() {
     status(world.streetViewLabel);
     el('street-angle').textContent = world.nextStreetViewLabel + ' ↗';
+    el('street-district').value = world.streetViews[world.streetView].key ?? '';
   }
 
   async function showStreet() {
@@ -157,6 +148,15 @@
         el('street-angle').hidden = false;
         el('detail-shot').hidden = true;
         updateStreetHud();
+        world.districtReady?.then(available => {
+          if (!available || request !== transition) return;
+          const picker = el('street-district');
+          picker.replaceChildren(new Option('逛其他街區', ''),
+            ...world.districtChoices.map(view => new Option(view.button, view.key)));
+          picker.options[0].disabled = true;
+          picker.hidden = false;
+          updateStreetHud();
+        });
       }
     } catch (error) {
       if (request !== transition) return;
@@ -182,7 +182,7 @@
     el('result').hidden = true;
     el('skip').hidden = true;
     el('help').open = false;
-    world.setBoard(game, {reducedMotion: reduced});
+    world.setBoard(game, {reducedMotion: false});
     world.home();
     hud();
     status('點選第一格開始');
@@ -208,6 +208,9 @@
   el('street-angle').onclick = () => {
     if (world.nextStreetView() !== false) updateStreetHud();
   };
+  el('street-district').onchange = event => {
+    if (world.viewDistrict(event.target.value)) updateStreetHud();
+  };
   el('home').onclick = () => {
     leaveStreet();
     if (planar) usePlanar(false);
@@ -221,18 +224,18 @@
     usePlanar(!planar);
     status(planar ? '平面棋盤 · 方向鍵選格，F 標記' : '台中地圖棋盤');
   };
-  el('motion').onclick = () => chooseMotion(reduced ? 'full' : 'reduced');
-  el('full-motion').onclick = () => chooseMotion('full');
-  systemMotion.addEventListener('change', () => { if (!motionChoice) applyMotion(); });
-  el('audio').onclick = async () => {
-    const button = el('audio');
-    button.disabled = true;
-    try {
-      const active = await sound.setEnabled(!sound.enabled);
-      pressed('audio', active);
-      status(active ? '遊戲音效已開啟' : '音效已關閉');
-    } catch { status('無法啟用音效，遊戲可繼續'); }
-    finally { button.disabled = false; }
+  const audioButton = el('audio');
+  audioButton.disabled = !sound.supported;
+  if (audioButton.disabled) audioButton.title = '此瀏覽器未提供遊戲音效';
+  pressed('audio', sound.enabled);
+  audioButton.onclick = async event => {
+    sound.setEnabled(!sound.enabled);
+    pressed('audio', sound.enabled);
+    status(sound.enabled ? '遊戲音效已開啟' : '音效已關閉');
+    if (sound.enabled && event.isTrusted) {
+      if (await sound.unlock()) sound.click();
+      else if (sound.enabled) status('瀏覽器暫未啟用音效，可繼續遊戲');
+    }
   };
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
@@ -248,7 +251,7 @@
   setInterval(() => {
     if (game.status === 'playing' && !document.hidden) el('clock').textContent = formatTime(game.elapsed);
   }, 250);
-  applyMotion();
+  world.setBoard(game, {reducedMotion: false, pauseStreet: false});
   hud();
   world.ready.then(ready => {
     if (ready) return;
@@ -256,7 +259,6 @@
     el('detail-shot').disabled = true;
     el('home').disabled = true;
     el('board-access').disabled = true;
-    el('full-motion').hidden = true;
     usePlanar(true, false);
     status('E8 3D 圖台無法啟動，已切換平面棋盤');
   });

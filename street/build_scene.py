@@ -149,15 +149,16 @@ def chamfer(x,y,z,w,d,bevel):
 # behind each junction hide actor resets from the three public cameras.
 ground=Mesh()
 ground.box(0,0,-.45,1400,1250,.35,"8a9a75")
-ground.box(0,0,-.1,530,16,.11,"596164")
+ROAD_START,ROAD_END = -154.0,177.0
+ground.box((ROAD_START+ROAD_END)/2,0,-.1,ROAD_END-ROAD_START,16,.11,"596164")
 def ribbon(y,depth,z,thickness,color,both_sides=False):
-    edge=-255
+    edge=ROAD_START
     for x,half,through in JUNCTIONS:
         if both_sides and not through:continue
         end=x-half
         ground.box((edge+end)/2,y,z,end-edge,depth,thickness,color)
         edge=x+half
-    ground.box((edge+255)/2,y,z,255-edge,depth,thickness,color)
+    ground.box((edge+ROAD_END)/2,y,z,ROAD_END-edge,depth,thickness,color)
 
 ribbon(-14,12,-.06,.22,"c7beb0",True)
 ribbon(13,10,-.06,.22,"d0c4af")
@@ -175,11 +176,11 @@ for x,half,through in JUNCTIONS:
     # Transverse pedestrian crossing along the positive-Y frontage sidewalk.
     for j in range(-5,6):
         ground.box(x+j*half/5.7,10.7,.045,.40,2.2,.014,"ebe6d4")
-for x in range(-202,204,8):
+for x in range(-150,175,8):
     if min(abs(x-j) for j,_,_ in JUNCTIONS)<12: continue
     for y in (-.16,.16): ground.box(x,y,.03,8.05,.12,.012,"e9b557")
     for y in (-4.05,4.05): ground.box(x,y,.03,3.2,.11,.012,"e4e3d5")
-for x in range(-180,182,3):
+for x in range(-153,177,3):
     for y in (-8.03,8.03):
         if any(abs(x-j)<half+1.5 and (through or y>0) for j,half,through in JUNCTIONS):continue
         ground.box(x,y,.025,2.95,.19,.15,"bf6353" if x%15<6 else "bdb7aa")
@@ -193,6 +194,8 @@ road=ground.finish("Roads_crossings_and_sidewalks")
 road["control_centers_x_m"]=[j[0] for j in JUNCTIONS]
 
 city=Mesh()
+theatre=Mesh()
+theatre_glass=Mesh()
 footprints=json.loads((ROOT/"footprints.json").read_text(encoding="utf-8"))
 for item in footprints:
     ring=item["ring"]
@@ -204,6 +207,16 @@ for item in footprints:
     h=item["height"]
     if len(ring)<3:continue
     color=rng.choice(("c9c3b7","c7c2b6","c8c8c1","a7b5b1","acb9b7","c8bca9"))
+    if item["id"]=="222636759":
+        # Keep the mapped plan and author a simplified curve-wall silhouette.
+        inner=[(x-6 if x>-190 else x,y) for x,y in ring]
+        theatre.hull([[(x,y,.08) for x,y in inner],[(x,y,13.10) for x,y in inner]],"d7d3c1")
+        roof=[(x,y,13.12) for x,y in ring]
+        theatre.hull([roof,[(x,y,14.05) for x,y,_ in roof]],"e7e2d6")
+        for y in (-74,-41,-8,15):
+            theatre.box(-206,y,14.06,22,13.5,.48,"888671")
+            theatre.box(-206,y,14.54,20.7,12.2,.12,"718257")
+        continue
     city.hull([[(x,y,0) for x,y in ring],[(x,y,h) for x,y in ring]],color)
     cx=sum(p[0] for p in ring)/len(ring); cy=sum(p[1] for p in ring)/len(ring)
     if not (-160<cx<220 and -125<cy<175): continue
@@ -218,6 +231,55 @@ for item in footprints:
             city.shape([(*p,z),(*q,z),(*q,z+1.55),(*p,z+1.55)],[(0,1,2,3)],
                        rng.choice(("788e93","8da0a0","6e8387","919f9c")))
 city.finish("OSM_building_footprints_and_facade_bands")
+
+# The ground-floor openings have depth and a changing radius. This uses an
+# original, deliberately compressed elevation under the transparent board.
+for center_y,bay_width,aperture,height in [
+    (-72.7,39.6,14.8,5.85),(-35.2,35.4,13.4,5.65),(-5.0,25.0,9.5,5.45),(13.3,11.4,3.9,5.30),
+]:
+    def frontage_point(y,z,inset):
+        return (-162.55+(y+93.22)*.0247-inset,y,z)
+
+    profiles=[[],[],[],[]]
+    center_z=6.55
+    samples=48
+    for j in range(samples):
+        theta=TAU*j/samples
+        c,s=math.cos(theta),math.sin(theta)
+        radius=min((bay_width/2)/max(.0001,abs(c)),6.57/max(.0001,abs(s)))
+        y,z=center_y+c*radius,center_z+s*radius
+        profiles[0].append(frontage_point(y,z,0))
+        # Vertical slices narrow above the lower opening, then flare toward the roof.
+        throat=1-.28*math.exp(-((s-.27)/.28)**2)+.075*math.sin(theta*3+.8)
+        hy,hz=center_y+aperture*c*throat,center_z+height*s
+        profiles[1].append(frontage_point(hy,hz,.10))
+        profiles[2].append(frontage_point((hy-center_y)*.84+center_y,(hz-center_z)*.94+center_z,3.0))
+        profiles[3].append(frontage_point((hy-center_y)*.84+center_y,(hz-center_z)*.94+center_z,3.13))
+
+    for a,b,shade in zip(profiles,profiles[1:],("eee8d8","b9b4a7","8d8c80")):
+        theatre.shape(a+b,[(j,(j+1)%samples,(j+1)%samples+samples,j+samples)
+                           for j in range(samples)],shade)
+    inner=profiles[-1]
+    theatre_glass.shape(inner,[tuple(range(samples))],"546c66")
+    # Glazed mullions terminate before the narrower part of the aperture.
+    for j in range(-3,4):
+        y=center_y+j*aperture*.15
+        x=frontage_point(y,0,3.04)[0]
+        bottom=center_z-height*.72+abs(j)*.28
+        top=center_z+height*.73-abs(j)*.55
+        theatre_glass.box(x,y,bottom,.14,.10,max(.1,top-bottom),"baa984")
+    for dz in (-2.64,-.25,2.07):
+        x=frontage_point(center_y,0,3.01)[0]
+        theatre_glass.box(x,center_y,center_z+dz,.14,aperture*.98,.09,"ae9e7e")
+landmark=theatre.finish("National_Taichung_Theatre_curved_silhouette")
+plaster=solid.copy()
+plaster.name="Pale theatre walls and reflected plaza light"
+shader=plaster.node_tree.nodes.get("Principled BSDF")
+shade=next(node for node in plaster.node_tree.nodes if node.type=="VERTEX_COLOR")
+plaster.node_tree.links.new(shade.outputs["Color"],shader.inputs["Emission Color"])
+shader.inputs["Emission Strength"].default_value=.17
+landmark.data.materials[0]=plaster
+theatre_glass.finish("National_Taichung_Theatre_recessed_glazing")
 
 
 front = Mesh()
@@ -634,13 +696,13 @@ for j in range(128):
     for i in range(128):
         local=.88+.24*grain.random()+.05*math.cos(i*TAU/128)*math.sin(j*TAU/128)
         if grain.random()<.026:local+=.30
-        pixels.extend((.101*local,.111*local,.117*local,1))
+        pixels.extend((.154*local,.165*local,.174*local,1))
 asphalt=baked_texture("Original fine asphalt aggregate",128,128,pixels,.94)
 road_surfaces=[]
 def road_patch(x0,x1,y0,y1,z):
     ring=[(x0,y0,z),(x1,y0,z),(x1,y1,z),(x0,y1,z)]
     road_surfaces.append((ring,[(x/2.3,y/2.3) for x,y,_ in ring]))
-road_patch(-265,265,-8,8,.014)
+road_patch(ROAD_START,ROAD_END,-8,8,.014)
 for x,half,through in JUNCTIONS:
     road_patch(x-half,x+half,-122.5 if through else 0,122.5 if through else 123,.033)
 quads("Roadbed_aggregate_below_markings",road_surfaces,asphalt)
@@ -694,7 +756,7 @@ def make_source_scene():
     lighting=collection("04 | Cameras and afternoon sunlight")
     for obj in list(scene.objects):
         group=(infrastructure if obj.name.startswith(("OSM_","Roads_")) else
-               authored if obj.name.startswith(("Arcades_","Park_","Bus_shelter","Frontage_")) else moving)
+               authored if obj.name.startswith(("Arcades_","Park_","Bus_shelter","Frontage_","National_Taichung_")) else moving)
         for old in list(obj.users_collection): old.objects.unlink(obj)
         group.objects.link(obj)
 

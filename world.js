@@ -15,7 +15,16 @@
     {label:'惠中三街 ～ 惠中二街',button:'看東段',east:25.9,north:-19,bearing:341,portraitBearing:326,pitch:83.2,height:2.8,distance:14},
     {label:'市政北五路 · 兩段街廓',button:'俯看街廓',east:-11.3,north:7.4,bearing:36,pitch:61,height:9,distance:151}
   ];
+  const districtAnchors=[
+    ['nw','西北街廓',-98.57,646.63,'河南路二段'], ['ne','東北街廓',531.87,447.78,'惠中路'],
+    ['sw','西南街廓',-491,-449,'市政南一路'], ['se','東南街廓',510,-314,'大隆路']
+  ];
+  const theatreView={key:'theatre',label:'國家歌劇院 · 曲牆',button:'國家歌劇院',
+    target:[120.640800,24.162780],bearing:289,pitch:80,height:3.6,distance:88};
+  const trafficRoads=new Set(['primary','secondary','tertiary','residential','service']);
+  const roadMetresLatitude=6371008.8*rad(1);
   const visibleBuildings = ['!=',['get','hide_3d'],true];
+  const playableEyeHeight=24, streetReturnEyeHeight=40;
   const closedRing = ({west,east,south,north},pad=0) => [
     [west-pad,south-pad],[east+pad,south-pad],[east+pad,north+pad],
     [west-pad,north+pad],[west-pad,south-pad]
@@ -24,12 +33,13 @@
   // inside this envelope is 92.7 m. A footprint reaching its boundary is
   // draped instead, since its extrusion may sample terrain beyond that survey.
   const surveyedEdge={type:'LineString',coordinates:closedRing(bounds,.0005)};
+  const districtEnvelope={type:'Polygon',coordinates:[closedRing(bounds,.001)]};
 
   class MineWorld {
-    constructor(container,{onCell,onStatus}={}) {
+    constructor(container,{onCell,onStatus,onStreetZoomOut}={}) {
       this.el=typeof container==='string'?document.querySelector(container):container;
       this.onCell=onCell;
-      this.onStatus=onStatus;
+      this.onStatus=onStatus;this.onStreetZoomOut=onStreetZoomOut;
       this.el.classList.add('mine-world');
       this.el.tabIndex=0;
       this.el.setAttribute('aria-label','台中地圖棋盤。方向鍵選格，Enter 翻格，F 標記，空白鍵開周邊。');
@@ -38,12 +48,14 @@
       this.host.id='mine-e8-'+(++MineWorld.serial);
       this.credit=document.createElement('div');
       this.credit.className='mine-world-credit';
-      this.credit.innerHTML='<a href="https://maps.nlsc.gov.tw/" target="_blank" rel="noopener">正射影像 © 國土測繪中心</a> · 地形 E8 臺灣 DEM · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>';
+      this.credit.innerHTML='<a href="https://maps.nlsc.gov.tw/" target="_blank" rel="noopener">正射影像 © 國土測繪中心</a> · 地形 E8 臺灣 DEM · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> · <a href="attribution.html">整盤圖資來源</a>';
       this.el.append(this.host,this.credit);
       this.input=new AbortController();
       this.pointers=new Set();
       this.hover=-1; this.keyboardIndex=-1;
       this.alive=true; this.streetActive=false; this.streetView=0;
+      this.streetZoomOut=false;this.streetZoomInput=false;
+      this.streetViews=streetShots.slice();
       this.reference=window.MineTerrain;
       this.bindInput();
       this.observer=new ResizeObserver(()=>this.resize());
@@ -85,9 +97,9 @@
         this.map.doubleClickZoom.disable();
         this.map.keyboard.disable();
         this.map.once('webglcontextlost',()=>this.message('地圖繪圖暫停，請重新載入恢復地圖','warning'));
-        this.e8.setEnvironmentPreset('day',{date:'2026-12-08',timeZone:'Asia/Taipei'});
+        this.e8.setEnvironment({time:'2026-12-08T15:38:00+08:00',lighting:{ambientIntensity:2.05}});
         this.e8.setTerrain({tiles:[this.reference.terrainUrl],encoding:'mapbox',tileSize:256,minzoom:10,maxzoom:14,exaggeration:1});
-        this.map.setSky({'sky-color':'#82b8db','horizon-color':'#deebe3','fog-color':'#c0d5ca','sky-horizon-blend':.43,'horizon-fog-blend':.44,'fog-ground-blend':.22});
+        this.map.setSky({'sky-color':'#8fbada','horizon-color':'#d5dce0','fog-color':'#b8c5d2','sky-horizon-blend':.43,'horizon-fog-blend':.41,'fog-ground-blend':.83});
         this.map.addSource('aerial',{type:'raster',tiles:[imagery],tileSize:256,minzoom:0,maxzoom:19,attribution:'影像來源：內政部國土測繪中心'});
         const before=this.map.getLayer('map_scene_layer')?'map_scene_layer':undefined;
         this.map.addLayer({id:'photo',type:'raster',source:'aerial',paint:{'raster-saturation':-.08,'raster-contrast':-.03,'raster-brightness-min':.045,'raster-fade-duration':150}},before);
@@ -96,8 +108,14 @@
         this.nativeBoard=new window.MineNativeBoard(this.e8,{bounds,groundAltitude:this.reference.height});
         if(this.board)this.nativeBoard.setBoard(this.board,{reducedMotion:this.reduced});
         this.installBuildings(before);
+        this.lastZoom=this.map.getZoom();
         this.map.on('move',()=>this.updateBoardFade());
-        this.map.on('moveend',()=>this.updatePitchLimit());
+        this.map.on('zoom',event=>this.trackStreetZoom(event));
+        this.map.on('moveend',()=>{
+          this.updatePitchLimit();
+          this.finishStreetZoomOut();
+          this.streetZoomOut=false;this.streetZoomInput=false;
+        });
         this.cityStreet=new window.E8CityStreet(this.e8,{height:this.reference.height,minZoom:14,onStatus:(text,level)=>{
           if(this.alive&&level==='warning')this.message(text,level);
         }});
@@ -107,6 +125,7 @@
           const mask=await this.cityStreet.footprintMask?.();
           if(mask&&this.alive){this.streetMask=mask;this.updateBuildingFilters();}
         }).catch(error=>console.warn('Street building mask:',error.message));
+        this.districtReady=this.openDistricts();
         this.home(false);
         this.message('台中懸浮棋盤就緒','ready');
         return true;
@@ -115,6 +134,75 @@
         this.message('E8 立體場景無法載入，請切換平面棋盤或重試','warning');
         return false;
       }
+    }
+    async openDistricts(){
+      if(!window.MineDistrictBuildings||!window.E8DistrictStreets)return false;
+      const results=await Promise.allSettled(districtAnchors.map(async ([key])=>{
+        const response=await fetch(new URL('full-city/'+key+'.json',document.baseURI),{signal:this.input.signal});
+        if(!response.ok)throw new Error(key+' 地圖資料 '+response.status);
+        const features=await response.json();
+        if(!Array.isArray(features.origin)||!Array.isArray(features.roads)||!Array.isArray(features.buildings))
+          throw new Error(key+' 地圖資料格式不符');
+        return features;
+      }));
+      if(!this.alive)return false;
+      const data=results.flatMap(result=>result.status==='fulfilled'?[result.value]:[]);
+      if(!data.length)return false;
+      try {
+        this.districtBuildings=new window.MineDistrictBuildings(this.e8,data,{groundAltitude:this.ground});
+        this.districtMask=this.districtBuildings.footprintMask();
+        if(this.districtMask?.coordinates?.length)this.updateBuildingFilters();
+      }catch(error){
+        this.districtBuildings?.dispose();
+        this.districtBuildings=null;this.districtMask=null;
+        console.warn('District buildings:',error.message);
+      }
+      try {
+        this.districtStreets=new window.E8DistrictStreets(this.e8,{data,street:this.cityStreet,reduced:!!this.pauseStreet});
+        await this.districtStreets.ready;
+      }catch(error){
+        this.districtStreets?.destroy();
+        this.districtStreets=null;
+        console.warn('District streets:',error.message);
+      }
+      if(!this.alive||!this.districtStreets)return false;
+      this.districtOrigin=data[0].origin;
+      this.districtRoads=data.flatMap(district=>district.roads).filter(road=>trafficRoads.has(road.class));
+      for(const [key,name,east,north,roadName] of districtAnchors){
+        const view=this.districtShot(east,north,name,key,roadName);
+        if(view)this.streetViews.push(view);
+      }
+      this.streetViews.push(theatreView);
+      return true;
+    }
+    districtShot(east,north,label,key,roadName){
+      let nearest=Infinity,shot;
+      for(const road of this.districtRoads||[]){
+        for(let i=1;i<road.points.length;i++){
+          const a=road.points[i-1],b=road.points[i],dx=b[0]-a[0],dy=b[1]-a[1];
+          const length=Math.hypot(dx,dy);
+          if(length<4)continue;
+          // Keep the camera off the centre lines of junctions and short stubs.
+          const t=clamp(((east-a[0])*dx+(north-a[1])*dy)/(length*length),.15,.85);
+          const x=a[0]+dx*t,y=a[1]+dy*t,distance=Math.hypot(x-east,y-north);
+          const rank=distance+(roadName&&road.name!==roadName?65:0);
+          if(rank>=nearest||distance>265||Math.hypot(x,y)<170)continue;
+          let alongX=dx/length,alongY=dy/length;
+          if(alongX<0){alongX=-alongX;alongY=-alongY;}
+          const eyeDistance=18;
+          // Keep the camera just off the centre line so the nearest tree or
+          // narrow facade setback stays out of the initial field of view.
+          const cross=clamp((road.width||7)*.14/eyeDistance,.10,.24);
+          const along=Math.sqrt(1-cross*cross);
+          const bearing=Math.atan2(alongX*along-alongY*cross,alongY*along+alongX*cross)/rad(1);
+          const [lon,lat]=this.districtOrigin;
+          shot={key,label:road.name?label+' · '+road.name:label,button:label,
+            target:[lon+x/(roadMetresLatitude*Math.cos(rad(lat))),lat+y/roadMetresLatitude],
+            ground:a[2]+(b[2]-a[2])*t,bearing,pitch:84,height:2.2,distance:eyeDistance};
+          nearest=rank;
+        }
+      }
+      return shot;
     }
     installBuildings(before){
       const source={source:'openmaptiles','source-layer':'building',minzoom:14};
@@ -141,6 +229,8 @@
       const overlap=['distance',footprint],edge=['distance',surveyedEdge];
       const common=[visibleBuildings];
       if(this.streetMask)common.push(['>',['distance',this.streetMask],0]);
+      if(this.districtMask?.coordinates?.length)common.push(
+        ['case',['==',['distance',districtEnvelope],0],['>',['distance',this.districtMask],0],true]);
       return {
         'mine-buildings':['all',...common,['>',overlap,0]],
         'mine-low-buildings':['all',...common,['==',overlap,0],['>',edge,0]],
@@ -153,7 +243,7 @@
     }
     setBoard(board,event={}) {
       const resized=this.rows!==board.rows||this.cols!==board.cols;
-      if(this.board!==board){this.hover=-1;this.keyboardIndex=-1;}
+      if(this.board!==board){this.hover=-1;this.keyboardIndex=-1;this.lastPlayedIndex=-1;}
       this.board=board;
       this.rows=board.rows; this.cols=board.cols;
       this.reduced=event.reducedMotion??matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -163,6 +253,7 @@
       if(pauseStreet!==this.pauseStreet){
         this.pauseStreet=pauseStreet;
         this.cityStreet?.setReducedMotion(pauseStreet);
+        this.districtStreets?.setReducedMotion(pauseStreet);
       }
     }
     resize(){
@@ -175,19 +266,19 @@
     // Translate a desired eye-to-subject shot to a ground-target MapLibre camera.
     // All waypoints share the same target elevation, so a flight never snaps
     // vertically between map terrain, board height, and street eye level.
-    shot(target,subjectHeight,bearing,pitch,distance){
+    shot(target,subjectHeight,bearing,pitch,distance,ground=this.ground){
       const a=rad(bearing),p=rad(pitch),forward=[Math.sin(a),Math.cos(a)];
       const behind=distance*Math.sin(p),beyond=subjectHeight*Math.tan(p);
       const eye=offset(target,-behind*forward[0],-behind*forward[1]);
       const groundTarget=offset(target,beyond*forward[0],beyond*forward[1]);
-      return this.map.calculateCameraOptionsFromTo(eye,this.ground+subjectHeight+distance*Math.cos(p),groundTarget,this.ground);
+      return this.map.calculateCameraOptionsFromTo(eye,ground+subjectHeight+distance*Math.cos(p),groundTarget,ground);
     }
     cityView(){
-      const bearing=75,pitch=62;
+      const bearing=88,pitch=64.5;
       const portrait=this.width<this.height;
       const focal=this.height/(2*Math.tan(rad(this.map.getVerticalFieldOfView())/2));
-      const leftSpace=this.width*.43;
-      const verticalSpace=this.height*(portrait?.295:.34);
+      const leftSpace=this.width*.465;
+      const verticalSpace=this.height*(portrait?.33:.37);
       let distance=0;
       const extent=this.nativeBoard?.bounds||bounds;
       for(const lng of [extent.west,extent.east])for(const lat of [extent.south,extent.north]){
@@ -197,10 +288,11 @@
         distance=Math.max(distance,focal*Math.abs(right)/leftSpace-forward*Math.sin(rad(pitch)),
           focal*Math.abs(forward)*Math.cos(rad(pitch))/verticalSpace-forward*Math.sin(rad(pitch)));
       }
-      return this.shot(center,22,bearing,pitch,distance);
+      return this.shot(offset(center,-30,0),22,bearing,pitch,distance);
     }
     travel(view,ms){
       if(!this.map||!view)return false;
+      this.streetZoomOut=false;this.streetZoomInput=false;
       this.map.stop();
       if(ms&&!this.reduced&&Math.abs(this.map.getCameraTargetElevation()-view.elevation)>.05)this.map.jumpTo({elevation:view.elevation});
       // A street approach needs room to tilt before it reaches the close zoom.
@@ -224,6 +316,20 @@
       const metresPerPixel=40075016.686*Math.cos(rad(this.map.getCenter().lat))/(512*2**zoom);
       const focal=this.height/(2*Math.tan(rad(this.map.getVerticalFieldOfView())/2));
       return this.map.getCameraTargetElevation()-this.ground+metresPerPixel*focal*Math.cos(pitch);
+    }
+    trackStreetZoom(event){
+      const zoom=this.map.getZoom(),delta=zoom-this.lastZoom;
+      this.lastZoom=zoom;
+      if(!this.streetActive||Math.abs(delta)<1e-6)return;
+      // Wheel easing can omit originalEvent, so keep the DOM gesture as well.
+      this.streetZoomOut=delta<0&&(this.streetZoomInput||!!event.originalEvent);
+      this.finishStreetZoomOut();
+    }
+    finishStreetZoomOut(){
+      if(this.streetActive&&this.streetZoomOut&&this.eyeHeight()>=streetReturnEyeHeight){
+        this.leaveStreet({keepCamera:true});
+        this.onStreetZoomOut?.();
+      }
     }
     updateBoardFade(){
       const eye=this.eyeHeight();
@@ -254,14 +360,41 @@
       this.request();
       return this.travel(this.shot(target,18,76,57,distance),920);
     }
-    get nextStreetViewIndex(){return (this.streetView+1)%streetShots.length;}
-    get streetViewLabel(){return streetShots[this.streetView].label;}
-    get nextStreetViewLabel(){return streetShots[this.nextStreetViewIndex].button;}
+    get nextStreetViewIndex(){return this.streetView<streetShots.length?(this.streetView+1)%streetShots.length:0;}
+    get streetViewLabel(){return this.streetViews[this.streetView].label;}
+    get nextStreetViewLabel(){return this.streetViews[this.nextStreetViewIndex].button;}
+    get districtChoices(){
+      const planned=this.streetViews.slice(streetShots.length).filter(view=>view.key!=='cell');
+      const cell=this.cellStreetShot();
+      return cell?[cell,...planned]:planned;
+    }
+    cellStreetShot(){
+      if(!this.districtOrigin)return undefined;
+      const point=this.locationOf(this.lastPlayedIndex);
+      if(!point)return undefined;
+      const [lng,lat]=this.districtOrigin;
+      return this.districtShot((point[0]-lng)*roadMetresLatitude*Math.cos(rad(lat)),
+        (point[1]-lat)*roadMetresLatitude,'選格周邊','cell');
+    }
+    viewDistrict(key){
+      if(!this.streetActive)return false;
+      if(key==='cell'){
+        const view=this.cellStreetShot();
+        if(!view)return false;
+        const previous=this.streetViews.findIndex(shot=>shot.key==='cell');
+        if(previous>=0)this.streetViews[previous]=view;
+        else this.streetViews.push(view);
+      }
+      const index=this.streetViews.findIndex(view=>view.key===key);
+      if(index<0)return false;
+      this.streetView=index;
+      return this.travel(this.streetCamera(),1050);
+    }
     streetCamera(){
-      const view=streetShots[this.streetView];
-      const aim=offset(this.streetAnchor(),view.east,view.north);
+      const view=this.streetViews[this.streetView];
+      const aim=view.target||offset(this.streetAnchor(),view.east,view.north);
       const bearing=(this.width<this.height?view.portraitBearing:undefined)??view.bearing;
-      return this.shot(aim,view.height,bearing,view.pitch,view.distance);
+      return this.shot(aim,view.height,bearing,view.pitch,view.distance,view.ground);
     }
     enterStreet(){
       if(!this.map||!this.nativeBoard)return false;
@@ -275,15 +408,21 @@
       this.streetView=this.nextStreetViewIndex;
       return this.travel(this.streetCamera(),900);
     }
-    leaveStreet(){
+    leaveStreet({keepCamera=false}={}){
       if(!this.streetActive)return false;
-      this.streetActive=false;
-      const target=this.savedCamera||this.cityView();this.savedCamera=null;
-      this.request();return this.travel(target,1350);
+      this.streetActive=false;this.streetZoomOut=false;this.streetZoomInput=false;
+      const saved=this.savedCamera;this.savedCamera=null;
+      if(keepCamera){
+        this.updateBoardFade();
+        this.request();
+        return true;
+      }
+      this.request();
+      return this.travel(saved||this.cityView(),1350);
     }
     canPlay(){
       if(!this.board||!this.nativeBoard||this.streetActive)return false;
-      return !!this.map && this.eyeHeight()>24;
+      return !!this.map && this.eyeHeight()>playableEyeHeight;
     }
     getCellPoint(index){return this.nativeBoard?.getCellPoint(index)??null;}
     hitAt(p){return this.canPlay()?this.nativeBoard.hitAt(p):-1;}
@@ -299,7 +438,27 @@
       const pos=e=>{const r=this.el.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
       const control=e=>e.target.closest?.('a,button,input,select,.maplibregl-control-container');
       const cancel=()=>{clearTimeout(this.hold); this.hold=0; this.press=null;};
-      const act=(i,action)=>{if(i>=0&&this.canPlay())this.onCell?.(i,action);};
+      const gesture=(name,handler)=>this.host.addEventListener(name,handler,{capture:true,passive:true,signal});
+      gesture('wheel',e=>{
+        if(this.streetActive&&!control(e)&&e.deltaY!==0)this.streetZoomInput=e.deltaY>0;
+      });
+      let pinchDistance=0;
+      const spread=touches=>touches.length===2
+        ?Math.hypot(touches[0].clientX-touches[1].clientX,touches[0].clientY-touches[1].clientY):0;
+      gesture('touchstart',e=>{pinchDistance=spread(e.touches);});
+      gesture('touchmove',e=>{
+        const distance=spread(e.touches);
+        const delta=distance-pinchDistance;
+        if(this.streetActive&&pinchDistance&&distance&&Math.abs(delta)>.25)this.streetZoomInput=delta<0;
+        pinchDistance=distance;
+      });
+      gesture('touchend',e=>{pinchDistance=spread(e.touches);});
+      gesture('touchcancel',()=>{pinchDistance=0;this.streetZoomInput=false;});
+      const act=(i,action)=>{
+        if(i<0||!this.canPlay())return;
+        this.lastPlayedIndex=i;
+        this.onCell?.(i,action);
+      };
       listen(this.el,'pointerdown',e=>{
         if(control(e)) return;
         this.pointers.add(e.pointerId);
@@ -350,6 +509,7 @@
     destroy(){
       if(!this.alive)return;
       this.alive=false;this.input.abort();this.observer.disconnect();clearTimeout(this.hold);
+      this.districtStreets?.destroy();this.districtBuildings?.dispose();
       this.cityStreet?.destroy();this.nativeBoard?.dispose();this.e8?.destroy();
       this.host.remove();this.credit.remove();
     }
