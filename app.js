@@ -8,7 +8,12 @@
   const fxSeed = params.has('fxSeed') ? params.get('fxSeed').slice(0, 80) : undefined;
   let game = new MineGame(level.value, seed);
   let markMode = false, planar = false, street = false, transition = 0;
-  let gainTimeout, resultTimeout, sessionEnded = false;
+  let gainTimeout, resultTimeout, shakeDelayTimer, shakeClearTimer;
+  let sessionEnded = false, roundToken = 1, roundCount = 1, lastRestartMs = 0;
+  let shakeEnabled = params.get('shake') !== '0' && params.get('shake') !== 'false';
+  const shell = document.querySelector('.game-shell');
+  const reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const isReducedMotion = () => !!(reducedMotionQuery?.matches);
   const sound = new MineSound({ fxSeed });
   // Install before the map's capture-phase input so even the first flip can sound.
   const primeSound = event => {
@@ -31,6 +36,33 @@
   });
   const formatTime = seconds => String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
 
+  function clearBlastUi() {
+    clearTimeout(shakeDelayTimer);
+    clearTimeout(shakeClearTimer);
+    shakeDelayTimer = shakeClearTimer = null;
+    shell?.classList.remove('is-blast-shake', 'is-blast-static');
+  }
+
+  function triggerBlastUi(token) {
+    clearBlastUi();
+    if (token !== roundToken || !sessionEnded) return;
+    if (!shakeEnabled || isReducedMotion()) {
+      shell?.classList.add('is-blast-static');
+      return;
+    }
+    // Sync camera + HUD jolt with the shockwave sweeping toward the near camera (~300ms)
+    shakeDelayTimer = setTimeout(() => {
+      if (token !== roundToken || !sessionEnded) return;
+      shell?.classList.remove('is-blast-shake');
+      void shell?.offsetWidth;
+      shell?.classList.add('is-blast-shake');
+      shakeClearTimer = setTimeout(() => {
+        shell?.classList.remove('is-blast-shake');
+        if (token === roundToken && sessionEnded) shell?.classList.add('is-blast-static');
+      }, 600);
+    }, 300);
+  }
+
   function hud() {
     el('score').textContent = game.score;
     el('remaining').textContent = game.mineCount - game.flags;
@@ -41,13 +73,20 @@
     if (planar) flat.draw(game);
   }
 
-  function finish() {
+  function finish(token = roundToken) {
     clearTimeout(resultTimeout);
+    resultTimeout = null;
+    if (token !== roundToken || !sessionEnded) return;
+    clearBlastUi();
+    if (game.status === 'lost') shell?.classList.add('is-blast-static');
     el('skip').hidden = true;
-    if (!sessionEnded) return;
     el('result-title').textContent = game.status === 'won' ? '全部安全格已揭開' : '踩到地雷';
     el('result-detail').textContent = game.score + ' 分 · ' + game.safeOpened + ' 格 · ' + formatTime(game.elapsed);
     el('result').hidden = false;
+    // Focus primary action ("重新開始") so keyboard Enter immediately opens a new game
+    if (!el('help').open) {
+      try { el('result-restart').focus({ preventScroll: true }); } catch {}
+    }
   }
 
   function action(index, intent) {
@@ -60,7 +99,8 @@
     if (!['open', 'mark', 'chord'].includes(move)) return;
     const oldMark = game.cells[index].mark;
     const change = game[move](index);
-    world.setBoard(game, {...change, reducedMotion: false});
+    const reduced = isReducedMotion();
+    world.setBoard(game, {...change, reducedMotion: reduced});
     hud();
     if (move === 'mark' && oldMark !== game.cells[index].mark) {
       sound.mark(game.cells[index].mark);
@@ -78,17 +118,20 @@
     }
     if (game.status === 'lost' || game.status === 'won') {
       sessionEnded = true;
+      const endToken = roundToken;
       if (game.status === 'won') {
         sound.win();
         status('城市棋盤已清空');
       } else {
-        sound.impact();
+        sound.impact(change.hit ?? index);
         status('棋盤觸雷');
       }
-      if (planar) finish();
+      if (planar) finish(endToken);
       else {
         el('skip').hidden = false;
-        resultTimeout = setTimeout(finish, game.status === 'lost' ? 1800 : 680);
+        if (game.status === 'lost') triggerBlastUi(endToken);
+        const waitMs = game.status === 'lost' ? (reduced ? 760 : 2420) : 680;
+        resultTimeout = setTimeout(() => finish(endToken), waitMs);
       }
     }
   }
@@ -167,12 +210,20 @@
     }
   }
 
-  function restart(replay) {
+  function restart(replay, { force = false } = {}) {
+    const now = performance.now();
+    // Guard against double-trigger (e.g., Enter + button click or double-tap within 140ms)
+    if (!force && now - lastRestartMs < 140) return false;
+    lastRestartMs = now;
+    roundToken++;
+    roundCount++;
     const first = replay ? game.firstIndex : null;
     const sameSeed = replay ? game.seed : undefined;
     leaveStreet();
     clearTimeout(gainTimeout);
     clearTimeout(resultTimeout);
+    resultTimeout = null;
+    clearBlastUi();
     sound.stop();
     world.skip();
     sessionEnded = false;
@@ -183,17 +234,18 @@
     el('result').hidden = true;
     el('skip').hidden = true;
     el('help').open = false;
-    world.setBoard(game, {reducedMotion: false});
+    world.setBoard(game, {reducedMotion: isReducedMotion()});
     world.home();
     hud();
     status('點選第一格開始');
     // The first cell is excluded from the seed's mine placement.
     if (Number.isInteger(first)) action(first, 'open');
+    return true;
   }
 
   el('restart').onclick = el('result-restart').onclick = () => restart(false);
   el('replay').onclick = () => restart(true);
-  level.onchange = () => restart(false);
+  level.onchange = () => restart(false, { force: true });
   el('flag-mode').onclick = () => {
     markMode = !markMode;
     pressed('flag-mode', markMode);
@@ -218,7 +270,7 @@
     world.home();
     status('台中棋盤全景');
   };
-  el('skip').onclick = () => { world.skip(); sound.stop(); finish(); };
+  el('skip').onclick = () => { world.skip(); sound.stop(); clearBlastUi(); finish(roundToken); };
   el('board-access').onclick = () => {
     leaveStreet();
     el('help').open = false;
@@ -243,6 +295,16 @@
       if (sound.enabled && event.isTrusted) {
         if (await sound.unlock()) sound.click(1);
       }
+    };
+  }
+  const shakeButton = el('shake-toggle');
+  if (shakeButton) {
+    pressed('shake-toggle', shakeEnabled && !isReducedMotion());
+    shakeButton.onclick = () => {
+      shakeEnabled = !shakeEnabled;
+      pressed('shake-toggle', shakeEnabled);
+      if (!shakeEnabled) clearBlastUi();
+      status(shakeEnabled ? '鏡頭與介面震動已開啟' : '鏡頭與介面震動已關閉');
     };
   }
   const phaseButton = el('day-night-phase');
@@ -275,6 +337,13 @@
     }
   };
   document.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.repeat && !el('result').hidden && !el('help').open) {
+      // Allow Enter on #replay to activate replay once without double-triggering restart(false)
+      if (document.activeElement === el('replay')) return;
+      event.preventDefault();
+      restart(false);
+      return;
+    }
     if (event.key !== 'Escape') return;
     if (el('help').open) { el('help').open = false; el('help').querySelector('summary').focus(); }
     else if (street) leaveStreet();
@@ -284,12 +353,33 @@
   document.addEventListener('pointerdown', event => {
     if (el('help').open && !el('help').contains(event.target)) el('help').open = false;
   }, true);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) sound.stop(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) sound.stop();
+    else if (sessionEnded && el('result').hidden && resultTimeout === null) finish(roundToken);
+  });
   setInterval(() => {
     if (game.status === 'playing' && !document.hidden) el('clock').textContent = formatTime(game.elapsed);
   }, 250);
-  world.setBoard(game, {reducedMotion: false, pauseStreet: false});
+  world.setBoard(game, {reducedMotion: isReducedMotion(), pauseStreet: false});
   hud();
+  window.__MINE_APP__ = {
+    getGame: () => game,
+    getWorld: () => world,
+    getSound: () => sound,
+    getState: () => ({
+      roundToken, roundCount, sessionEnded, planar, street,
+      shakeEnabled, reducedMotion: isReducedMotion(),
+      resultVisible: !el('result').hidden,
+      skipVisible: !el('skip').hidden,
+      shakeActive: !!shell?.classList.contains('is-blast-shake'),
+      staticActive: !!shell?.classList.contains('is-blast-static'),
+      status: game.status, score: game.score, elapsed: game.elapsed,
+      flags: game.flags, seed: game.seed, firstIndex: game.firstIndex, difficulty: game.difficulty
+    }),
+    setShakeEnabled: v => { shakeEnabled = !!v; if (shakeButton) pressed('shake-toggle', shakeEnabled); if (!shakeEnabled) clearBlastUi(); },
+    triggerAction: (idx, intent = 'open') => action(idx, intent),
+    restart: (replay = false, opts = {}) => restart(replay, opts)
+  };
   world.ready.then(ready => {
     if (ready) return;
     el('street-toggle').disabled = true;

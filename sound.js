@@ -305,30 +305,53 @@
       this.lastCueSummary.peakVoices = this.peakVoices;
     }
 
-    // Heavy low-frequency sub-bass impact + resonant depth + shattering glass debris shower.
-    impact() {
+    // Cinematic 3-stage mine blast:
+    //   0ms: single crisp punch + sub-bass crack aligned with hit-cell flash & lid pop
+    //   180–720ms: street shockwave low-mid rumble + building/metal groan
+    //   280–1420ms: fxSeed-varied glass rain + masonry/sign falling debris tail
+    impact(hitIndex = 0) {
       const p = this.pack;
+      const blastRng = createRng(this.fxSeed + ':sfx-impact:' + hitIndex);
+      const tailOffsets = [];
+      const nTail = p.impactRain;
+      for (let i = 0; i < nTail; i++) {
+        tailOffsets.push(+(0.24 + i * 0.108 + blastRng() * 0.055).toFixed(3));
+      }
+      this.impactCount = (this.impactCount || 0) + 1;
       this.lastCueSummary = {
         pack: this.packId,
         event: 'impact',
+        fxSeed: this.fxSeed,
+        hitIndex,
+        impactCount: this.impactCount,
+        tailOffsetsMs: tailOffsets.map(s => Math.round(s * 1000)),
         activeVoices: this.sources.size,
         peakVoices: this.peakVoices
       };
-      if (!this.canPlay(() => this.impact())) return;
+      if (!this.canPlay(() => this.impact(hitIndex))) return;
       this.stop();
       const now = this.context.currentTime;
-      // Deep sub-bass punch + mid-low chest thump + dark blast rumble
-      this.tone(now, p.impactSub[0], p.impactSub[1], 1.28, 0.78, 'sine', 3, 0.005);
-      this.tone(now, p.impactSub[0] * 1.5, p.impactSub[1] * 1.2, 0.92, 0.34, 'triangle', 3, 0.006);
-      this.tone(now + 0.035, p.impactMid[0], p.impactMid[1], 0.44, 0.32, 'sawtooth', 3, 0.004);
-      this.grain(now, p.impactNoise[0], p.impactNoise[1], 1.08, 0.64, 'lowpass', 1.2, 3, 0.003);
-      // Heavy shattering glass rain across 75–620ms
-      for (let i = 0; i < p.impactRain; i++) {
-        const dt = 0.075 + i * 0.056 + this.rng() * 0.032;
-        const f = p.dropBand[0] * 0.75 + this.rng() * (p.dropBand[1] - p.dropBand[0] * 0.6);
-        const vol = (0.16 + this.rng() * 0.08) * (1 - i / (p.impactRain + 2));
-        this.tone(now + dt, f, f * 0.97, 0.055 + this.rng() * 0.035, vol, 'sine', 2, 0.002);
-        if (i % 2 === 0) this.grain(now + dt, f, f * 0.55, 0.035, vol * 0.85, 'bandpass', 2.4, 1, 0.002);
+      const pitchVar = 0.94 + blastRng() * 0.12;
+      // Stage 1 (0ms): single punch aligned to first visible hit-cell flash & lid pop
+      this.tone(now, p.impactSub[0] * pitchVar, p.impactSub[1], 1.35, 0.80, 'sine', 3, 0.003);
+      this.tone(now, p.impactSub[0] * 1.55 * pitchVar, p.impactSub[1] * 1.15, 0.92, 0.34, 'triangle', 3, 0.004);
+      this.grain(now, p.impactNoise[0] * pitchVar, p.impactNoise[1], 0.42, 0.66, 'bandpass', 1.4, 3, 0.002);
+      // Stage 2 (180–780ms): shockwave rumble & building facade groan
+      this.tone(now + 0.18, p.impactMid[0] * 0.85 * pitchVar, p.impactMid[1] * 0.78, 0.68, 0.36, 'sawtooth', 3, 0.018);
+      this.grain(now + 0.16, 480 * pitchVar, 72, 1.18, 0.56, 'lowpass', 1.1, 3, 0.025);
+      // Stage 3 (240–1420ms): staggered glass clinks, metallic sign clatter & masonry thuds
+      for (let i = 0; i < tailOffsets.length; i++) {
+        const dt = tailOffsets[i];
+        const f = (p.dropBand[0] * 0.72 + blastRng() * (p.dropBand[1] - p.dropBand[0] * 0.52)) * pitchVar;
+        const vol = (0.16 + blastRng() * 0.08) * (1 - i / (tailOffsets.length + 2.5));
+        if (i % 3 === 2) {
+          // Masonry / facade slab thud
+          this.tone(now + dt, (140 + blastRng() * 85) * pitchVar, 46, 0.14, vol * 1.25, 'triangle', 2, 0.004);
+        } else {
+          // Tempered glass & metallic sign clink
+          this.tone(now + dt, f, f * 0.96, 0.058 + blastRng() * 0.036, vol, 'sine', 2, 0.002);
+          if (i % 2 === 0) this.grain(now + dt, f, f * 0.55, 0.038, vol * 0.82, 'bandpass', 2.4, 1, 0.002);
+        }
       }
       this.lastCueSummary.activeVoices = this.sources.size;
       this.lastCueSummary.peakVoices = this.peakVoices;

@@ -136,10 +136,10 @@
   const districtEnvelope={type:'Polygon',coordinates:[closedRing(bounds,.001)]};
 
   class MineWorld {
-    constructor(container,{onCell,onStatus,onStreetZoomOut}={}) {
+    constructor(container,{onCell,onStatus,onStreetZoomOut,onBlastImpact}={}) {
       this.el=typeof container==='string'?document.querySelector(container):container;
       this.onCell=onCell;
-      this.onStatus=onStatus;this.onStreetZoomOut=onStreetZoomOut;
+      this.onStatus=onStatus;this.onStreetZoomOut=onStreetZoomOut;this.onBlastImpact=onBlastImpact;
       this.el.classList.add('mine-world');
       this.el.tabIndex=0;
       this.el.setAttribute('aria-label','台中地圖棋盤。方向鍵選格，Enter 翻格，F 標記，空白鍵開周邊。');
@@ -360,12 +360,26 @@
     }
     setBoard(board,event={}) {
       const resized=this.rows!==board.rows||this.cols!==board.cols;
-      if(this.board!==board){this.hover=-1;this.keyboardIndex=-1;this.lastPlayedIndex=-1;}
+      const isReset=this.board!==board;
+      if(isReset){
+        this.hover=-1;this.keyboardIndex=-1;this.lastPlayedIndex=-1;
+        this.cityStreet?.clearBlastReaction?.();
+        this.districtStreets?.clearBlastReaction?.();
+      }
       this.board=board;
       this.rows=board.rows; this.cols=board.cols;
       this.reduced=event.reducedMotion??matchMedia('(prefers-reduced-motion: reduce)').matches;
       const pauseStreet=event.pauseStreet??this.pauseStreet??false;
       this.nativeBoard?.setBoard(board,{...event,reducedMotion:this.reduced});
+      if(Number.isInteger(event.hit)){
+        const hitLngLat=this.nativeBoard?.positionOf(event.hit)??null;
+        if(hitLngLat && !this.reduced){
+          const now=performance.now();
+          this.cityStreet?.triggerBlastReaction?.(hitLngLat,now);
+          this.districtStreets?.triggerBlastReaction?.(hitLngLat,now);
+        }
+        this.onBlastImpact?.({index:event.hit,lngLat:hitLngLat,reduced:this.reduced});
+      }
       if(resized)this.updateBuildingFilters();
       if(pauseStreet!==this.pauseStreet){
         this.pauseStreet=pauseStreet;
@@ -492,6 +506,34 @@
       this.request();
       return this.travel(this.detailView(index),920);
     }
+    // Fixed low-oblique three-layer framing: simultaneously frames board-top glass breach,
+    // street-level dust / bouncing cars / falling facade slabs, AND tall rooftop-above mushroom cloud cap.
+    blastObliqueView(index){
+      const target=this.locationOf(index)||this.streetAnchor();
+      const portrait=this.width<this.height;
+      const distance=portrait?425:345;
+      return this.shot(target,38,62,67.5,distance);
+    }
+    blastOblique(index,ms=0){
+      if(!this.map||!this.board)return false;
+      this.streetActive=false;this.streetView=0;
+      this.syncStreetShell();
+      return this.travel(this.blastObliqueView(index),ms);
+    }
+    cameraState(){
+      if(!this.map)return null;
+      const c=this.map.getCenter();
+      return {lng:+c.lng.toFixed(7),lat:+c.lat.toFixed(7),zoom:+this.map.getZoom().toFixed(4),
+        pitch:+this.map.getPitch().toFixed(3),bearing:+this.map.getBearing().toFixed(3)};
+    }
+    blastDiagnostics(){
+      return {
+        board:this.nativeBoard?.blastDiagnostics?.()??null,
+        cityStreet:this.cityStreet?.blastDiagnostics?.()??null,
+        districtStreets:this.districtStreets?.blastDiagnostics?.()??null,
+        camera:this.cameraState()
+      };
+    }
     get nextStreetViewIndex(){return this.streetView<streetShots.length?(this.streetView+1)%streetShots.length:0;}
     get streetViewLabel(){return this.streetViews[this.streetView].label;}
     get nextStreetViewLabel(){return this.streetViews[this.nextStreetViewIndex].button;}
@@ -565,7 +607,11 @@
       this.nativeBoard?.setSelection(this.keyboardIndex);
       this.map?.triggerRepaint();
     }
-    skip(){this.nativeBoard?.skip();}
+    skip(){
+      this.nativeBoard?.skip();
+      this.cityStreet?.clearBlastReaction?.();
+      this.districtStreets?.clearBlastReaction?.();
+    }
     bindInput() {
       const signal=this.input.signal;
       const listen=(target,name,fn)=>target.addEventListener(name,fn,{capture:true,signal});

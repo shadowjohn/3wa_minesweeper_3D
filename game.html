@@ -7,19 +7,19 @@
   <title>台中城市踩地雷 3D</title>
   <link rel="stylesheet" href="/inc/javascript/easymap8/easymap.css">
   <link rel="stylesheet" href="world.css">
-  <link rel="stylesheet" href="game.css?v=mine3-audio-1">
+  <link rel="stylesheet" href="game.css?v=mine3-blast-1">
   <link rel="stylesheet" href="access-board.css">
   <script defer src="/inc/javascript/easymap8/easymap.js"></script>
   <script defer src="game.js"></script>
   <script defer src="terrain-reference.js"></script>
-  <script defer src="city-native.js?v=mine3-1"></script>
+  <script defer src="city-native.js?v=mine3-blast-1"></script>
   <script defer src="district-buildings.js?v=mine3-full-1"></script>
-  <script defer src="district-streets.js?v=mine3-full-1"></script>
-  <script defer src="board-native.js?v=mine3-full-1"></script>
-  <script defer src="world.js?v=full-2"></script>
-  <script defer src="sound.js?v=mine3-audio-1"></script>
+  <script defer src="district-streets.js?v=mine3-blast-1"></script>
+  <script defer src="board-native.js?v=mine3-blast-1"></script>
+  <script defer src="world.js?v=mine3-blast-1"></script>
+  <script defer src="sound.js?v=mine3-blast-1"></script>
   <script defer src="flat-board.js"></script>
-  <script defer src="app.js?v=mine3-audio-1"></script>
+  <script defer src="app.js?v=mine3-blast-1"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -55,7 +55,7 @@
 
     <section id="result" class="outcome hud-panel" aria-live="polite" hidden>
       <div><h2 id="result-title"></h2><p id="result-detail"></p></div>
-      <div class="end-actions"><button id="replay" type="button">重試同局</button><button id="result-restart" type="button" class="solid">再玩一局</button></div>
+      <div class="end-actions"><button id="replay" type="button">重試同局</button><button id="result-restart" type="button" class="solid">重新開始</button></div>
     </section>
 
     <div class="lower-hud">
@@ -89,6 +89,7 @@
               <button type="button" id="board-access" aria-pressed="false"><span>平面鍵盤棋盤</span><i></i></button>
               <button type="button" id="audio" aria-pressed="true"><span>音效</span><i></i></button>
               <button type="button" id="sound-pack"><span>音效風格</span><strong>清脆鋼化玻璃 (A)</strong></button>
+              <button type="button" id="shake-toggle" aria-pressed="true"><span>鏡頭與介面震動</span><i></i></button>
               <button type="button" id="day-night-phase"><span>城市時段</span><strong>15:38 日間</strong></button>
               <button type="button" id="day-night-cycle" aria-pressed="true"><span>日夜循環</span><i></i></button>
             </div>

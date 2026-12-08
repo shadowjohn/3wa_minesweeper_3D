@@ -5,14 +5,22 @@
   const defaultBounds = { west:120.6355, east:120.6497, south:24.1558, north:24.1688 };
   const elevation = 22;
   const openDuration = 390;
-  const blastDuration = 1720;
-  const stillHitDuration = 780;
-  const maxActiveShards = 260;
+  const blastDuration = 2500;
+  const stillHitDuration = 900;
+  const maxActiveShards = 320;
+  const maxFacadeDebris = 56;
+  const maxSignDebris = 18;
+  const maxCarDebris = 16;
+  const maxDustPuffs = 48;
+  const maxCloudCore = 36;
+  const maxCloudMid = 72;
+  const maxCloudTop = 44;
   const radians = Math.PI/180;
   const glyphSampleMs=200, glyphTurnCos=Math.cos(4*radians);
   const northing = lat => Math.asinh(Math.tan(lat*radians));
   const latitudeAt = y => Math.atan(Math.sinh(y))/radians;
   const clamp = (n,min,max) => Math.min(max,Math.max(min,n));
+  const lerp = (a,b,t) => a+(b-a)*t;
   const smooth = t => t*t*(3-2*t);
 
   // Independent FX PRNG (completely decoupled from MineGame mine placement / scoring).
@@ -83,6 +91,85 @@
     geo.computeVertexNormals();
     return geo;
   }
+  // Low-poly reusable street blast debris & volumetric cloud geometries
+  // (matching street/build_blast_debris.py archetypes for zero-latency InstancedMesh batching).
+  function makeFacadeSlabGeo(T) {
+    const pts = [[-.56,-.34],[.48,-.38],[.62,.14],[.24,.42],[-.44,.36],[-.60,.02]];
+    return makeBeveledGlassGeo(T, pts, .19, .93);
+  }
+  function makeSignPanelGeo(T) {
+    const pts = [[-.64,-.24],[.64,-.24],[.64,.24],[-.64,.24]];
+    return makeBeveledGlassGeo(T, pts, .09, .92);
+  }
+  function makeCarPartGeo(T) {
+    const pts = [[-.54,-.16],[.0,-.24],[.54,-.15],[.46,.16],[.0,.10],[-.48,.16]];
+    return makeBeveledGlassGeo(T, pts, .11, .90);
+  }
+  function makeCloudPuffGeo(T) {
+    const geo = new T.IcosahedronGeometry(1, 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      const len = Math.hypot(x, y, z) || 1;
+      const nx = x / len, ny = y / len, nz = z / len;
+      const lobe = 1.0 + 0.19 * Math.sin(nx * 4.4 + 0.7) * Math.cos(ny * 3.9) + 0.14 * Math.cos(nz * 4.6 - 0.5);
+      pos.setXYZ(i, x * lobe * 1.10, y * lobe * 1.06, z * lobe * 0.88);
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+    return geo;
+  }
+  // Sculpted 3D volumetric smoke/dust shader for InstancedMesh:
+  // Top sunlit/moonlit highlight + dark shadowed smoke folds + warm amber blast underglow!
+  function makeVolumetricSmokeMat(T, { topColor, shadowColor, glowColor, opacity = 0.88, glowStrength = 0.35 }) {
+    const mat = new T.ShaderMaterial({
+      uniforms: {
+        uTop: { value: new T.Color(topColor) },
+        uShadow: { value: new T.Color(shadowColor) },
+        uGlow: { value: new T.Color(glowColor) },
+        uOpacity: { value: opacity },
+        uGlowStrength: { value: glowStrength }
+      },
+      vertexShader: `
+        varying vec3 vNormal;
+        varying vec3 vLocalPos;
+        void main() {
+          vNormal = normalize(mat3(instanceMatrix) * normal);
+          vLocalPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTop;
+        uniform vec3 uShadow;
+        uniform vec3 uGlow;
+        uniform float uOpacity;
+        uniform float uGlowStrength;
+        varying vec3 vNormal;
+        varying vec3 vLocalPos;
+        void main() {
+          vec3 n = normalize(vNormal);
+          // Sunlit/sky upper-right hemisphere shading (Z is up in E8 board-local space)
+          vec3 sunDir = normalize(vec3(0.45, -0.35, 0.82));
+          float ndl = clamp(dot(n, sunDir) * 0.5 + 0.5, 0.0, 1.0);
+          float topMask = smoothstep(-0.35, 0.78, n.z);
+          vec3 base = mix(uShadow, uTop, clamp(ndl * 0.72 + topMask * 0.36, 0.0, 1.0));
+          // Warm glowing blast bounce illuminating underside of mushroom cap & stem
+          float underGlow = pow(clamp(-n.z * 0.65 + 0.35, 0.0, 1.0), 1.6) * uGlowStrength;
+          float rim = pow(clamp(1.0 - abs(n.z), 0.0, 1.0), 1.8) * 0.14;
+          vec3 col = base + uGlow * underGlow + uTop * rim;
+          gl_FragColor = vec4(col, uOpacity);
+          #include <colorspace_fragment>
+        }
+      `,
+      transparent: true,
+      depthWrite: true,
+      side: T.FrontSide
+    });
+    mat.userData.boardStyle = { opacity: 1, transparent: true, depthWrite: true };
+    return mat;
+  }
+
   const numberColors = ['','#1d5ae0','#167f54','#d43d35','#5e3fa3','#99372a','#148188','#26444a','#5e686d'];
   const segmentDigits = ['','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg'];
   const skew = .05;
@@ -382,10 +469,10 @@
       const T=this.T;
       const material=this.material('ShaderMaterial',{
         uniforms:{impact:{value:new T.Vector2()},age:{value:0},reach:{value:1},boardFade:{value:this.fade},
-          still:{value:false},cellSize:{value:new T.Vector2(this.cellW,this.cellH)},
+          still:{value:false},night:{value:this.nightFactor||0},cellSize:{value:new T.Vector2(this.cellW,this.cellH)},
           size:{value:new T.Vector2(this.w,this.h)}},
         vertexShader:'varying vec2 p;void main(){p=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-        fragmentShader:`varying vec2 p;uniform vec2 impact;uniform float age,reach,boardFade;uniform vec2 size,cellSize;uniform bool still;
+        fragmentShader:`varying vec2 p;uniform vec2 impact;uniform float age,reach,boardFade,night;uniform vec2 size,cellSize;uniform bool still;
           void main(){
             float edge=min(size.x*.5-abs(p.x),size.y*.5-abs(p.y));
             if(still){
@@ -394,18 +481,26 @@
               float frame=1.-smoothstep(.026,.080,abs(box-.445));
               float fill=1.-smoothstep(.45,.52,box);
               float perimeter=1.-smoothstep(.025,.070,edge/min(cellSize.x,cellSize.y));
-              float alpha=max(fill*.45+frame*.53,perimeter*.65);
-              gl_FragColor=vec4(mix(vec3(1.,.23,.032),vec3(1.,.79,.31),frame),alpha*boardFade);
+              float alpha=max(fill*.50+frame*.60,perimeter*.65);
+              gl_FragColor=vec4(mix(vec3(1.,.24,.04),vec3(1.,.84,.36),frame),alpha*boardFade);
             }else{
-            float d=length(p-impact)/reach;
-            float front=1.-pow(1.-age,2.);
-            float w=.017+age*.008;
-            float primary=exp(-abs(d-front)*1./w);
-            float echo=exp(-abs(d-front*.70)*1.3/w);
-            float core=exp(-d*(11.+age*27.))*(1.-smoothstep(.03,.54,age));
-            float haze=exp(-d*4.4)*max(0.,1.-age*1.35);
-            float opacity=(primary*.94+echo*.56+core*.96+haze*.40)*(1.-smoothstep(.57,1.,age))*smoothstep(0.,1.,edge);
-            gl_FragColor=vec4(mix(vec3(1.,.38,.084),vec3(1.,.92,.56),clamp(primary+core,0.,1.)),clamp(opacity,0.,.97)*boardFade);
+              vec2 local=abs((p-impact)/cellSize);
+              float box=max(local.x,local.y);
+              float cellFrame=(1.-smoothstep(.03,.10,abs(box-.47)))*(1.-smoothstep(.08,.48,age));
+              float cellCore=(1.-smoothstep(.25,.52,box))*(1.-smoothstep(.04,.32,age));
+              float d=length(p-impact)/reach;
+              float waveAge=clamp(age/0.62,0.,1.);
+              float front=1.-pow(1.-waveAge,2.2);
+              float w=.015+waveAge*.011;
+              float primary=exp(-abs(d-front)*1.15/w)*(1.-smoothstep(.72,1.,waveAge));
+              float echo=exp(-abs(d-front*.68)*1.35/w)*(1.-smoothstep(.65,1.,waveAge));
+              float echo2=exp(-abs(d-front*.42)*1.55/w)*(1.-smoothstep(.55,.95,waveAge));
+              float core=exp(-d*(10.+age*24.))*(1.-smoothstep(.05,.46,age));
+              float haze=exp(-d*3.8)*max(0.,1.-age*1.15);
+              float boost=1.+.18*night;
+              float opacity=(primary*.96+echo*.62+echo2*.38+core*1.05+cellCore*.85+cellFrame*.90+haze*.36)*(1.-smoothstep(.64,.96,age))*smoothstep(0.,1.5,edge);
+              vec3 hot=mix(vec3(1.,.42,.08),vec3(1.,.96,.72),clamp(primary*.85+core+cellCore+cellFrame,0.,1.));
+              gl_FragColor=vec4(hot*boost,clamp(opacity,0.,.98)*boardFade);
             }
             #include <colorspace_fragment>
           }`,
@@ -414,16 +509,76 @@
       this.wave=new T.Mesh(this.geometry(new T.PlaneGeometry(this.w,this.h)),material);
       this.wave.name='board-clipped-warm-wave';
       this.wave.position.set((this.xEdges[0]+this.xEdges[this.cols])/2,
-        (this.yEdges[0]+this.yEdges[this.rows])/2,.75);
+        (this.yEdges[0]+this.yEdges[this.rows])/2,.85);
       this.wave.visible=false;
       this.wave.renderOrder=9;this.root.add(this.wave);
-      const shard=this.geometry(new T.ExtrudeGeometry(polygon(T,[[-.5,-.19],[.59,-.12],[-.16,.40]]),
-        {depth:.085,bevelEnabled:false}));
-      this.shards=this.batch('board-confined-glass-fragments',shard,
-        this.material('MeshBasicMaterial',{color:'#ffd799',transparent:true,opacity:.88,depthWrite:false,side:T.DoubleSide}),28,10);
-      const smokeGeo=this.geometry(new T.IcosahedronGeometry(1,0));
-      this.smoke=this.batch('board-only-amber-vapour',smokeGeo,
-        this.material('MeshBasicMaterial',{color:'#caad87',transparent:true,opacity:.13,depthWrite:false}),7,8);
+
+      // Secondary street-level flash plane right on road H0 (z = -elevation + 0.8) visible through breached cell
+      const streetFlashMat=this.material('ShaderMaterial',{
+        uniforms:{age:{value:0},night:{value:this.nightFactor||0}},
+        vertexShader:'varying vec2 uv0;void main(){uv0=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+        fragmentShader:`varying vec2 uv0;uniform float age,night;
+          void main(){
+            float r=length(uv0*2.-1.);
+            float ring=exp(-abs(r-age*.88)*9.5)*(1.-smoothstep(.45,1.,age));
+            float core=exp(-r*r*(3.2+age*5.5))*(1.-smoothstep(.15,.85,age));
+            float alpha=clamp((core*1.1+ring*.85)*(1.-smoothstep(.75,1.,r)),0.,.96);
+            vec3 col=mix(vec3(1.,.36,.06),vec3(1.,.94,.66),clamp(core+.35*ring,0.,1.))*(1.+.25*night);
+            gl_FragColor=vec4(col,alpha);
+            #include <colorspace_fragment>
+          }`,
+        side:T.DoubleSide,transparent:true,depthWrite:false,blending:T.AdditiveBlending
+      });
+      this.streetFlash=new T.Mesh(this.geometry(new T.PlaneGeometry(1,1)),streetFlashMat);
+      this.streetFlash.name='street-level-secondary-flash';
+      this.streetFlash.visible=false;
+      this.streetFlash.renderOrder=8;
+      this.root.add(this.streetFlash);
+
+      // Fiery golden-rimmed glass fragments bursting above the breached cell
+      const shard=this.geometry(makeBeveledGlassGeo(T,[[-.54,-.24],[.58,-.14],[.14,.42],[-.32,.34]],.15,.90));
+      const shardBlastFace=this.material('MeshBasicMaterial',{color:'#ffbd63',transparent:true,opacity:.68,depthWrite:false,side:T.DoubleSide,forceSinglePass:true});
+      const shardBlastCut=this.material('MeshBasicMaterial',{color:'#a84b14',transparent:true,opacity:.92,depthWrite:false,side:T.DoubleSide,forceSinglePass:true});
+      const shardBlastRim=this.material('MeshBasicMaterial',{color:'#fff6d4',transparent:true,opacity:.98,depthWrite:false,side:T.DoubleSide,forceSinglePass:true});
+      this.shards=this.batch('board-confined-glass-fragments',shard,[shardBlastFace,shardBlastCut,shardBlastRim],44,11);
+
+      // Street-level & facade debris batches (matching street/build_blast_debris.py archetypes)
+      const facadeGeo=this.geometry(makeFacadeSlabGeo(T));
+      const facadeFace=this.material('MeshBasicMaterial',{color:'#c4ae92',side:T.DoubleSide});
+      const facadeEdge=this.material('MeshBasicMaterial',{color:'#6c6258',side:T.DoubleSide});
+      const facadeRim=this.material('MeshBasicMaterial',{color:'#e3d6c2',side:T.DoubleSide});
+      this.facadeDebris=this.batch('blast-facade-slabs',facadeGeo,[facadeFace,facadeEdge,facadeRim],maxFacadeDebris,7);
+
+      const signGeo=this.geometry(makeSignPanelGeo(T));
+      const signFace=this.material('MeshBasicMaterial',{color:'#3f5f58',side:T.DoubleSide});
+      const signCut=this.material('MeshBasicMaterial',{color:'#253431',side:T.DoubleSide});
+      const signRim=this.material('MeshBasicMaterial',{color:'#ebd6a7',side:T.DoubleSide});
+      this.signDebris=this.batch('blast-sign-panels',signGeo,[signFace,signCut,signRim],maxSignDebris,7);
+
+      const carGeo=this.geometry(makeCarPartGeo(T));
+      const carFace=this.material('MeshBasicMaterial',{color:'#e2be4b',side:T.DoubleSide});
+      const carCut=this.material('MeshBasicMaterial',{color:'#3b3f45',side:T.DoubleSide});
+      const carRim=this.material('MeshBasicMaterial',{color:'#fff1b8',side:T.DoubleSide});
+      this.carDebris=this.batch('blast-car-fragments',carGeo,[carFace,carCut,carRim],maxCarDebris,7);
+
+      // Volumetric puff geometry for expanding street dust & sculpted 3D rooftop mushroom cloud
+      const puffGeo=this.geometry(makeCloudPuffGeo(T));
+      const dustMat=makeVolumetricSmokeMat(T,{topColor:'#dfd0b8',shadowColor:'#8b7b66',glowColor:'#ff9b42',opacity:.68,glowStrength:.22});
+      this.materials.add(dustMat);
+      this.streetDust=this.batch('street-blast-dust-wave',puffGeo,dustMat,maxDustPuffs,8);
+
+      const coreMat=this.material('MeshBasicMaterial',{color:'#ff993b',transparent:true,opacity:.78,depthWrite:false,blending:T.AdditiveBlending});
+      this.cloudCore=this.batch('mushroom-cloud-glow-core',puffGeo,coreMat,maxCloudCore,10);
+
+      const midMat=makeVolumetricSmokeMat(T,{topColor:'#9e958c',shadowColor:'#3b3532',glowColor:'#ff7c24',opacity:.92,glowStrength:.55});
+      this.materials.add(midMat);
+      this.cloudMid=this.batch('mushroom-cloud-body',puffGeo,midMat,maxCloudMid,9);
+
+      const topMat=makeVolumetricSmokeMat(T,{topColor:'#f2eae0',shadowColor:'#8c837a',glowColor:'#ffaa52',opacity:.90,glowStrength:.32});
+      this.materials.add(topMat);
+      this.cloudTop=this.batch('mushroom-cloud-crown',puffGeo,topMat,maxCloudTop,10);
+      // Keep alias for diagnostics / backward compatibility
+      this.smoke=this.cloudMid;
     }
     setBoard(board,event={}) {
       if(!board || this.disposed)return;
@@ -562,18 +717,230 @@
     startBlast(index) {
       this.stopBlast();
       const now = performance.now();
-      this.blast={index,time:now,still:this.reduced};
-      if (!this.reduced && this.cells[index]) {
-        // High-energy shattered glass burst confined inside board bounds
-        const wave = [{ index, delay: 0 }, { index, delay: 25 }, { index, delay: 55 }];
+      const c = this.cells[index];
+      const mobile = typeof window !== 'undefined' && window.innerWidth < 650;
+      const rng = createFxRng(this.fxSeed + ':blast:' + index);
+      const unit = this.unit;
+      // Pre-generate deterministic blast actors (board shards, street dust, front/rear facade slabs, signs, mushroom cloud lobes)
+      const blastShards = [];
+      const nShards = mobile ? 24 : 42;
+      for (let i = 0; i < nShards; i++) {
+        const ang = (i / nShards) * Math.PI * 2 + (rng() - 0.5) * 0.48;
+        const speed = unit * (0.55 + rng() * 1.45);
+        blastShards.push({
+          ang,
+          r0: unit * (0.04 + rng() * 0.22),
+          vx: Math.cos(ang) * speed,
+          vy: Math.sin(ang) * speed,
+          vz: 24 + rng() * 44, // high dramatic upward launch in local metres
+          g: 36 + rng() * 22,
+          size: unit * (0.095 + rng() * 0.115),
+          wx: (rng() - 0.5) * 11,
+          wy: (rng() - 0.5) * 11,
+          wz: (rng() - 0.5) * 9,
+          life: 0.72 + rng() * 0.55,
+          delay: rng() * 0.08
+        });
+      }
+      // Street dust ring puffs (z = -elevation .. -elevation + 7m)
+      const dust = [];
+      const nDust = mobile ? 24 : 44;
+      for (let i = 0; i < nDust; i++) {
+        const ang = (i / nDust) * Math.PI * 2 + (rng() - 0.5) * 0.28;
+        dust.push({
+          ang,
+          rStart: 4 + rng() * 8,
+          rEnd: 28 + rng() * 58,
+          zMax: 3.5 + rng() * 7.5,
+          s0: 2.8 + rng() * 3.2,
+          s1: 9.5 + rng() * 10.5,
+          delay: 0.14 + rng() * 0.18,
+          dur: 1.05 + rng() * 0.65,
+          spin: rng() * Math.PI * 2
+        });
+      }
+      // Staggered front-row (delay 0.22-0.44s) & rear-row (delay 0.48-0.88s) facade slabs + shop signs + street car parts
+      const facadePieces = [];
+      const nFront = mobile ? 12 : 24;
+      const nRear = mobile ? 10 : 24;
+      for (let i = 0; i < nFront + nRear; i++) {
+        const rear = i >= nFront;
+        const ang = rng() * Math.PI * 2;
+        const dist = rear ? (34 + rng() * 42) : (12 + rng() * 22);
+        const startZ = -elevation + (rear ? (9.5 + rng() * 6.5) : (5.5 + rng() * 6.5));
+        facadePieces.push({
+          row: rear ? 'rear' : 'front',
+          delay: rear ? (0.48 + rng() * 0.38) : (0.20 + rng() * 0.22),
+          x0: Math.cos(ang) * dist,
+          y0: Math.sin(ang) * dist,
+          z0: startZ,
+          vx: Math.cos(ang) * (4 + rng() * 12),
+          vy: Math.sin(ang) * (4 + rng() * 12),
+          vz: 2.5 + rng() * 7.5,
+          g: 22 + rng() * 8,
+          sx: 2.8 + rng() * 3.8,
+          sy: 2.2 + rng() * 3.0,
+          sz: 1.4 + rng() * 1.8,
+          rx0: rng() * Math.PI,
+          ry0: rng() * Math.PI,
+          rz0: ang,
+          wx: (rng() - 0.5) * 8.5,
+          wy: (rng() - 0.5) * 8.5,
+          wz: (rng() - 0.5) * 6.0
+        });
+      }
+      const signPieces = [];
+      const nSigns = mobile ? 7 : 15;
+      for (let i = 0; i < nSigns; i++) {
+        const rear = i >= Math.ceil(nSigns / 2);
+        const ang = (i / nSigns) * Math.PI * 2 + (rng() - 0.5) * 0.4;
+        const dist = rear ? (30 + rng() * 32) : (10 + rng() * 20);
+        signPieces.push({
+          row: rear ? 'rear' : 'front',
+          delay: rear ? (0.44 + rng() * 0.30) : (0.18 + rng() * 0.18),
+          detach: i % 3 !== 0, // some swing violently in place, others break loose and tumble
+          x0: Math.cos(ang) * dist,
+          y0: Math.sin(ang) * dist,
+          z0: -elevation + 4.4 + rng() * 3.2,
+          vx: Math.cos(ang) * (5 + rng() * 10),
+          vy: Math.sin(ang) * (5 + rng() * 10),
+          vz: 3.0 + rng() * 6.0,
+          scale: 2.4 + rng() * 2.2,
+          ang,
+          swayFreq: 9 + rng() * 6,
+          wx: (rng() - 0.5) * 9,
+          wy: (rng() - 0.5) * 7
+        });
+      }
+      const carPieces = [];
+      const nCars = mobile ? 6 : 12;
+      for (let i = 0; i < nCars; i++) {
+        const ang = (i / nCars) * Math.PI * 2 + (rng() - 0.5) * 0.5;
+        const dist = 8 + rng() * 28;
+        carPieces.push({
+          delay: 0.17 + (dist / 45) * 0.25 + rng() * 0.08,
+          x0: Math.cos(ang) * dist,
+          y0: Math.sin(ang) * dist,
+          z0: -elevation + 0.9,
+          vx: Math.cos(ang) * (7 + rng() * 14),
+          vy: Math.sin(ang) * (7 + rng() * 14),
+          vz: 11 + rng() * 13,
+          scale: 1.8 + rng() * 1.9,
+          wx: (rng() - 0.5) * 11,
+          wy: (rng() - 0.5) * 10,
+          rz0: ang
+        });
+      }
+      // Volumetric mushroom cloud stem + toroidal cap + crown puffs (tall sculpted stature, seeded by fxSeed!)
+      const cloudPuffs = [];
+      // 1) Tall rising smoke column from street (z=-20) straight through breached board (z=0) up to cap base (z=+66)
+      const nStem = mobile ? 14 : 22;
+      for (let i = 0; i < nStem; i++) {
+        const frac = i / Math.max(1, nStem - 1);
+        const ang = rng() * Math.PI * 2;
+        cloudPuffs.push({
+          tier: 'stem',
+          layer: i % 5 === 0 ? 'core' : 'mid',
+          frac,
+          ang,
+          rad: 4.5 + rng() * 11.5 * (1 - 0.25 * frac),
+          scale: 9.0 + rng() * 9.0 + frac * 6.5,
+          delay: 0.42 + frac * 0.52 + rng() * 0.08,
+          driftX: (rng() - 0.5) * 12,
+          driftY: (rng() - 0.5) * 12,
+          spin: rng() * Math.PI * 2
+        });
+      }
+      // 2) Wide billowing toroidal mushroom cap rim well above rooftops (z=+62 .. +98)
+      const nRim = mobile ? 22 : 38;
+      for (let i = 0; i < nRim; i++) {
+        const ang = (i / nRim) * Math.PI * 2 + (rng() - 0.5) * 0.24;
+        const ring = i % 2 === 0 ? 1.0 : 0.65;
+        cloudPuffs.push({
+          tier: 'capRim',
+          layer: i % 6 === 0 ? 'core' : (i % 3 === 0 ? 'top' : 'mid'),
+          ang,
+          ring,
+          radMax: (46 + rng() * 34) * ring,
+          zTarget: 64 + rng() * 28 + (1 - ring) * 18,
+          scale: 15 + rng() * 14,
+          delay: 0.88 + rng() * 0.26,
+          rollDir: (i % 2 === 0 ? 1 : -1),
+          spin: rng() * Math.PI * 2
+        });
+      }
+      // 3) Sculpted upper mushroom dome crown (z=+86 .. +124)
+      const nCrown = mobile ? 14 : 24;
+      for (let i = 0; i < nCrown; i++) {
+        const ang = rng() * Math.PI * 2;
+        const r = Math.sqrt(rng()) * 38;
+        cloudPuffs.push({
+          tier: 'crown',
+          layer: i % 4 === 0 ? 'mid' : 'top',
+          ang,
+          radMax: r,
+          zTarget: 86 + (1 - r / 44) * 34 + rng() * 10,
+          scale: 16 + rng() * 15,
+          delay: 0.98 + rng() * 0.28,
+          spin: rng() * Math.PI * 2
+        });
+      }
+      // 4) Lingering soft after-smoke puffs that remain gently rising behind outcome card
+      const lingerPuffs = [];
+      const nLinger = mobile ? 10 : 16;
+      for (let i = 0; i < nLinger; i++) {
+        lingerPuffs.push({
+          ang: rng() * Math.PI * 2,
+          r: 4 + rng() * 18,
+          phase: i / nLinger,
+          speed: 0.14 + rng() * 0.08,
+          scale: 9 + rng() * 10,
+          spin: rng() * Math.PI * 2
+        });
+      }
+
+      this.blast = {
+        index,
+        time: now,
+        still: this.reduced,
+        mobile,
+        fxSeed: this.fxSeed,
+        blastShards,
+        dust,
+        facadePieces,
+        signPieces,
+        carPieces,
+        cloudPuffs,
+        lingerPuffs,
+        lidPopped: true,
+        summary: {
+          hitIndex: index,
+          fxSeed: this.fxSeed,
+          frontFacadeCount: nFront,
+          rearFacadeCount: nRear,
+          frontMinDelayMs: Math.round(Math.min(...facadePieces.filter(p => p.row === 'front').map(p => p.delay)) * 1000),
+          rearMinDelayMs: Math.round(Math.min(...facadePieces.filter(p => p.row === 'rear').map(p => p.delay)) * 1000),
+          cloudPuffCount: cloudPuffs.length,
+          mobileScaled: mobile,
+          firstCloudSeedVal: +cloudPuffs[0].ang.toFixed(4)
+        }
+      };
+      if (!this.reduced && c) {
+        // High-energy beveled glass shard burst aligned to 0ms hit beat
+        const wave = [{ index, delay: 0 }, { index, delay: 30 }, { index, delay: 65 }];
         this.spawnOpenShards(wave, now);
       }
+      this.dirty = true;
+      this.request();
     }
     stopBlast() {
       clearTimeout(this.stillHitTimer);this.stillHitTimer=null;this.blast=null;
       if(this.wave)this.wave.visible=false;
-      if(this.shards){this.shards.count=0;this.shards.instanceMatrix.needsUpdate=true;}
-      if(this.smoke){this.smoke.count=0;this.smoke.instanceMatrix.needsUpdate=true;}
+      if(this.streetFlash)this.streetFlash.visible=false;
+      for(const b of [this.shards,this.facadeDebris,this.signDebris,this.carDebris,this.streetDust,this.cloudCore,this.cloudMid,this.cloudTop]){
+        if(b){b.count=0;b.instanceMatrix.needsUpdate=true;}
+      }
+      this.dirty=true;
     }
     setReducedMotion(value){
       if(this.reduced===!!value)return;
@@ -619,7 +986,23 @@
         if(start!==undefined && f===1)this.tweens.delete(i);
         const progress=smooth(f);
         const exposedMine=this.board.status==='lost' && cell.mine;
-        if(!cell.open && !exposedMine || start!==undefined && f<1) {
+        const isBlastHit=!!(this.blast && !this.blast.still && this.blast.index===i);
+        const blastAgeSec=isBlastHit ? Math.max(0,(now-this.blast.time)/1000) : 99;
+        if(isBlastHit && blastAgeSec<0.42){
+          // 0–0.42s: hit cell glass lids pop crisply upward & flip outward on the exact 0ms beat
+          const p=clamp(blastAgeSec/0.42,0,1);
+          const ep=1-Math.pow(1-p,2.2);
+          const popScale=Math.max(0.05,0.92*(1-p*0.58));
+          const zLift=Math.sin(Math.min(1,p*1.12)*Math.PI)*(6.5+this.unit*.11) - p*p*6;
+          for(let li=0;li<this.leaves.length;li++){
+            const leaf=this.leaves[li];
+            const [dx,dy]=leaf.dir;
+            const spread=ep*(0.92+li*.09);
+            const flip=ep*(1.65+li*.22);
+            this.place(leaf.mesh,c.x+leaf.c[0]*spread,c.y+leaf.c[1]*spread,
+              zLift,popScale,popScale,1.08*(1-p*0.42),ep*(li%2?0.75:-0.75),dy*flip,-dx*flip);
+          }
+        } else if(!cell.open && !exposedMine || start!==undefined && f<1) {
           const phase=start===undefined?0:progress;
           // Keep glass leaves bold and clearly separated through mid-split (185-225ms)
           // while clearing the centered numeral cleanly before tapering out.
@@ -635,9 +1018,12 @@
           }
         }
         if(cell.open || exposedMine){
-          this.place(this.floorBatch,c.x,c.y,this.floor,this.cellW*.974,this.cellH*.974,.32);
-          if(exposedMine)this.label('mine',c,this.floor+.22);
-          else if(cell.adjacent && f>.22)this.label(cell.adjacent,c,this.floor+.22,progress);
+          // Leave the blown-open hit cell floor clear during the active blast so the player looks straight down onto the street.
+          if(!(isBlastHit && blastAgeSec < 3.6)){
+            this.place(this.floorBatch,c.x,c.y,this.floor,this.cellW*.974,this.cellH*.974,.32);
+          }
+          if(exposedMine && !(isBlastHit && blastAgeSec < 1.9))this.label('mine',c,this.floor+.22);
+          else if(!exposedMine && cell.adjacent && f>.22)this.label(cell.adjacent,c,this.floor+.22,progress);
         }
         if(!cell.open && cell.mark==='flag')this.markers(c);
         if(!cell.open && cell.mark==='question')this.label('?',c,1.1);
@@ -648,39 +1034,236 @@
       this.dirty=false;
     }
     drawBlast(now){
-      const still=!!this.blast?.still;
-      let t=this.blast?(still?0:(now-this.blast.time)/blastDuration):1;
-      if(t>=1){this.blast=null;this.wave.visible=false;this.shards.count=0;this.smoke.count=0;return;}
-      t=clamp(t,0,1);const c=this.cells[this.blast.index],unit=this.unit;
+      const b=this.blast;
+      if(!b){
+        if(this.wave)this.wave.visible=false;
+        if(this.streetFlash)this.streetFlash.visible=false;
+        return;
+      }
+      const still=!!b.still;
+      const elapsedSec=still ? 0 : Math.max(0,(now-b.time)/1000);
+      const t=still ? 0 : clamp(elapsedSec/(blastDuration/1000),0,1);
+      const c=this.cells[b.index], unit=this.unit;
+      const night=this.nightFactor||0;
+
+      // Reset all blast instanced batches each frame
+      const batches=[this.shards,this.facadeDebris,this.signDebris,this.carDebris,this.streetDust,this.cloudCore,this.cloudMid,this.cloudTop];
+      for(const m of batches) if(m) m.count=0;
+
+      // Keep board hit-cell lid pop redrawing through 0.48s and mine icon reveal at 1.9s
+      if(!still && (elapsedSec<0.50 || (elapsedSec>=1.85 && elapsedSec<2.0))) this.dirty=true;
+
+      // 1) Board-clipped golden shockwave & hit-cell flash (0..2.4s)
       const u=this.wave.material.uniforms;
-      u.impact.value.set(c.x-this.wave.position.x,c.y-this.wave.position.y);u.age.value=t;u.still.value=still;
-      u.reach.value=Math.min(Math.max(this.w,this.h)*1.1,unit*6.8);
-      this.wave.visible=true;
-      this.shards.count=0;this.smoke.count=0;
+      u.impact.value.set(c.x-this.wave.position.x,c.y-this.wave.position.y);
+      u.age.value=t; u.still.value=still; u.night.value=night;
+      u.reach.value=Math.min(Math.max(this.w,this.h)*1.08,unit*6.2);
+      this.wave.visible=still || elapsedSec<2.45;
+
       if(still){
-        // Hold from the first rendered frame, including on a slow or initially hidden tab.
+        if(this.streetFlash)this.streetFlash.visible=false;
+        for(const m of batches) if(m) m.instanceMatrix.needsUpdate=true;
         if(this.stillHitTimer===null)this.stillHitTimer=setTimeout(()=>{
           this.stopBlast();this.request();
         },stillHitDuration);
         return;
       }
-      const u1=this.xEdges[this.cols],u2=this.xEdges[0],v1=this.yEdges[0],v2=this.yEdges[this.rows];
-      for(let j=0;j<28;j++){
-        const angle=j*2.39996323,travel=t*(1.2+(j%5)*.38)*unit;
-        const size=unit*(.065+(j%4)*.023)*(1-t);
-        const x=clamp(c.x+Math.cos(angle)*travel,u1+size,u2-size);
-        const y=clamp(c.y+Math.sin(angle)*travel,v1+size,v2-size);
-        const z=2+Math.sin(t*Math.PI)*unit*(.22+(j%5)*.16);
-        this.place(this.shards,x,y,z,size,size,size,angle+t*4,t*4+j,t*2.3);
+
+      const u1=this.xEdges[this.cols], u2=this.xEdges[0], v1=this.yEdges[0], v2=this.yEdges[this.rows];
+      const groundZ=-elevation+0.55;
+
+      // 2) Secondary street-level flash right beneath breached hole (0.14..0.78s)
+      if(this.streetFlash){
+        const sfAge=(elapsedSec-0.14)/0.64;
+        if(sfAge>=0 && sfAge<1){
+          const sfRadius=unit*(0.65+sfAge*1.35);
+          this.streetFlash.visible=true;
+          this.streetFlash.position.set(c.x,c.y,groundZ+0.35);
+          this.streetFlash.scale.set(sfRadius,sfRadius,1);
+          this.streetFlash.material.uniforms.age.value=sfAge;
+          this.streetFlash.material.uniforms.night.value=night;
+        } else {
+          this.streetFlash.visible=false;
+        }
       }
-      for(let j=0;j<7;j++){
-        const s=(.08+j*.026+t*.16)*unit;
-        const x=clamp(c.x+Math.sin(j*2.2)*t*unit*.10,u1+s,u2-s);
-        const y=clamp(c.y+Math.cos(j*2.4)*t*unit*.10,v1+s,v2-s);
-        this.place(this.smoke,x,y,3+(j+1)*unit*.10*t,s,s,s*.70,j*.91);
+
+      // 3) High-energy glowing glass fragments launching above the hit cell (0..1.35s)
+      for(const s of b.blastShards){
+        const age=elapsedSec-s.delay;
+        if(age<0 || age>s.life) continue;
+        const f=age/s.life;
+        const sc=s.size*(1-0.68*smooth(clamp((f-0.45)/0.55,0,1)));
+        const x=clamp(c.x+Math.cos(s.ang)*s.r0+s.vx*age*(1-0.25*f),u1+sc,u2-sc);
+        const y=clamp(c.y+Math.sin(s.ang)*s.r0+s.vy*age*(1-0.25*f),v1+sc,v2-sc);
+        let z=1.2+s.vz*age-0.5*s.g*age*age;
+        if(z<groundZ){ z=groundZ+(groundZ-z)*0.22; }
+        this.place(this.shards,x,y,z,sc,sc,sc*1.1,s.ang+s.wz*age,s.wx*age,s.wy*age);
       }
-      this.smoke.material.opacity=.14*(1-t)*this.fade;
-      this.shards.instanceMatrix.needsUpdate=true;this.smoke.instanceMatrix.needsUpdate=true;
+
+      // 4) Expanding radial street dust wave on road level (0.14..1.85s)
+      let dustAlpha=0;
+      for(const d of b.dust){
+        const age=elapsedSec-d.delay;
+        if(age<0 || age>d.dur) continue;
+        const f=age/d.dur;
+        const ef=1-Math.pow(1-f,1.8);
+        const r=d.rStart+(d.rEnd-d.rStart)*ef;
+        const sc=(d.s0+(d.s1-d.s0)*ef)*(1-0.35*smooth(clamp((f-0.68)/0.32,0,1)));
+        const x=clamp(c.x+Math.cos(d.ang)*r,u1+sc*0.5,u2-sc*0.5);
+        const y=clamp(c.y+Math.sin(d.ang)*r,v1+sc*0.5,v2-sc*0.5);
+        const z=groundZ+sc*0.42+Math.sin(f*Math.PI)*d.zMax;
+        this.place(this.streetDust,x,y,z,sc*1.25,sc*1.25,sc*0.72,d.spin+f*1.4,f*0.8,0);
+        dustAlpha=Math.max(dustAlpha,Math.sin(Math.min(1,f/0.22)*Math.PI*0.5)*(1-smooth(clamp((f-0.55)/0.45,0,1))));
+      }
+      if (this.streetDust.material.uniforms) {
+        this.streetDust.material.uniforms.uOpacity.value = clamp(dustAlpha * (0.72 - 0.14 * night), 0, 0.78);
+        this.streetDust.material.uniforms.uTop.value.set(night > 0.5 ? '#8a7c6d' : '#e6d7be');
+        this.streetDust.material.uniforms.uShadow.value.set(night > 0.5 ? '#3a3430' : '#8d7c66');
+        this.streetDust.material.uniforms.uGlowStrength.value = clamp((1 - elapsedSec * 0.65) * (0.55 + 0.35 * night), 0, 0.9);
+      }
+
+      // 5) Front-row then rear-row building facade slabs loosening & falling sequentially (0.20..2.35s)
+      for(const p of b.facadePieces){
+        const age=elapsedSec-p.delay;
+        if(age<0 || age>1.85) continue;
+        const f=age/1.85;
+        const fade=1-smooth(clamp((f-0.78)/0.22,0,1));
+        if(fade<=0.02) continue;
+        const x=clamp(c.x+p.x0+p.vx*age*(1-0.32*f),u1+2,u2-2);
+        const y=clamp(c.y+p.y0+p.vy*age*(1-0.32*f),v1+2,v2-2);
+        let z=p.z0+p.vz*age-0.5*p.g*age*age;
+        let spin=1;
+        if(z<groundZ+0.6){
+          const over=(groundZ+0.6)-z;
+          z=groundZ+0.6+Math.min(2.2,over*0.16*Math.max(0,1-f*1.4));
+          spin=0.25;
+        }
+        this.place(this.facadeDebris,x,y,z,p.sx*fade,p.sy*fade,p.sz*fade,p.rz0+p.wz*age*spin,p.rx0+p.wx*age*spin,p.ry0+p.wy*age*spin);
+      }
+
+      // 6) Swaying & detaching shop sign panels (0.18..2.25s)
+      for(const p of b.signPieces){
+        const age=elapsedSec-p.delay;
+        if(age<0 || age>1.95) continue;
+        const f=age/1.95;
+        const fade=1-smooth(clamp((f-0.76)/0.24,0,1));
+        if(fade<=0.02) continue;
+        let x=c.x+p.x0, y=c.y+p.y0, z=p.z0, rx=0, ry=0, rz=p.ang;
+        if(p.detach && age>0.26){
+          const dt=age-0.26;
+          x=clamp(x+p.vx*dt*(1-0.3*f),u1+2,u2-2);
+          y=clamp(y+p.vy*dt*(1-0.3*f),v1+2,v2-2);
+          z=Math.max(groundZ+0.5,p.z0+p.vz*dt-11*dt*dt);
+          rx=p.wx*dt; ry=p.wy*dt; rz=p.ang+dt*3.2;
+        } else {
+          // Violently swaying on brackets before detaching or settling
+          const sway=Math.sin(age*p.swayFreq)*Math.exp(-age*1.4)*0.85;
+          rx=sway; ry=sway*0.45;
+        }
+        this.place(this.signDebris,x,y,z,p.scale*fade,p.scale*0.8*fade,p.scale*fade,rz,rx,ry);
+      }
+
+      // 7) Street-level bounced metallic car/prop fragments (0.17..1.85s)
+      for(const p of b.carPieces){
+        const age=elapsedSec-p.delay;
+        if(age<0 || age>1.55) continue;
+        const f=age/1.55;
+        const fade=1-smooth(clamp((f-0.72)/0.28,0,1));
+        if(fade<=0.02) continue;
+        const x=clamp(c.x+p.x0+p.vx*age*(1-0.28*f),u1+2,u2-2);
+        const y=clamp(c.y+p.y0+p.vy*age*(1-0.28*f),v1+2,v2-2);
+        let z=p.z0+p.vz*age-13.5*age*age;
+        if(z<groundZ+0.4) z=groundZ+0.4+(groundZ+0.4-z)*0.22*Math.max(0,1-f);
+        this.place(this.carDebris,x,y,z,p.scale*fade,p.scale*fade,p.scale*fade,p.rz0+age*4,p.wx*age,p.wy*age);
+      }
+
+      // 8) Volumetric rising smoke stem -> rooftop-above sculpted mushroom cloud cap (0.42..2.5s+) + lingering tail smoke!
+      const coreGlow=clamp((1-smooth(clamp((elapsedSec-1.25)/1.45,0,1)))*(0.92+0.28*night),0.10,1.0);
+      this.cloudCore.material.opacity=coreGlow*(elapsedSec<2.6?0.68:0.14);
+      const midU=this.cloudMid.material.uniforms;
+      const topU=this.cloudTop.material.uniforms;
+      if(midU){
+        midU.uTop.value.set(night>0.5?'#647082':'#a49b91');
+        midU.uShadow.value.set(night>0.5?'#1e232c':'#3c3633');
+        midU.uGlow.value.set(night>0.5?'#ff8528':'#ff8a34');
+        midU.uGlowStrength.value=coreGlow*(0.72+0.48*night);
+        midU.uOpacity.value=elapsedSec<2.55?0.94:0.56;
+        this.cloudMid.material.depthWrite=elapsedSec<2.55;
+      }
+      if(topU){
+        topU.uTop.value.set(night>0.5?'#9eb0c9':'#f5ede3');
+        topU.uShadow.value.set(night>0.5?'#434d5e':'#8e847b');
+        topU.uGlow.value.set(night>0.5?'#ff9c42':'#ffb266');
+        topU.uGlowStrength.value=coreGlow*(0.42+0.42*night);
+        topU.uOpacity.value=elapsedSec<2.55?0.92:0.44;
+        this.cloudTop.material.depthWrite=elapsedSec<2.55;
+      }
+
+      if(elapsedSec < 3.4){
+        const disperse=smooth(clamp((elapsedSec-2.35)/1.05,0,1));
+        for(const p of b.cloudPuffs){
+          const age=elapsedSec-p.delay;
+          if(age<0) continue;
+          const grow=smooth(clamp(age/0.82,0,1));
+          const drift=age*4.2;
+          let x=c.x, y=c.y, z=groundZ, sx=p.scale, sy=p.scale, sz=p.scale;
+          if(p.tier==='stem'){
+            // Rises from street (z=-20) straight through the breached board (z=0) up to tall cap base (z=+70)
+            const riseH=lerp(-elevation+3, 70, clamp(p.frac*0.86 + grow*0.42, 0, 1));
+            const r=p.rad*(0.65+0.50*grow)*(1+0.32*disperse);
+            x=c.x+Math.cos(p.ang+age*0.5)*r+p.driftX*disperse;
+            y=c.y+Math.sin(p.ang+age*0.5)*r+p.driftY*disperse;
+            z=riseH+drift*0.85;
+            const sc=p.scale*(0.48+0.78*grow)*(1-0.42*disperse);
+            sx=sc*1.12; sy=sc*1.12; sz=sc*0.95;
+          } else if(p.tier==='capRim'){
+            // Blooms radially outward into a sculpted toroidal mushroom cap well above rooftops (z=+62..+102)
+            const bloom=1-Math.pow(1-clamp(age/1.02,0,1),2.1);
+            const r=p.radMax*(0.24+0.88*bloom)*(1+0.24*disperse);
+            const curl=Math.sin(bloom*Math.PI)*8.5*p.rollDir;
+            x=c.x+Math.cos(p.ang+bloom*0.28)*r;
+            y=c.y+Math.sin(p.ang+bloom*0.28)*r;
+            z=lerp(36, p.zTarget, bloom)+curl+drift*1.05;
+            const sc=p.scale*(0.40+0.86*bloom)*(1-0.38*disperse);
+            sx=sc*1.32; sy=sc*1.32; sz=sc*0.88;
+          } else {
+            // Billowing sunlit/moonlit upper crown dome (z=+86..+126)
+            const bloom=1-Math.pow(1-clamp(age/1.10,0,1),2.0);
+            const r=p.radMax*(0.25+0.85*bloom)*(1+0.22*disperse);
+            x=c.x+Math.cos(p.ang)*r;
+            y=c.y+Math.sin(p.ang)*r;
+            z=lerp(42, p.zTarget, bloom)+drift*1.25;
+            const sc=p.scale*(0.44+0.88*bloom)*(1-0.36*disperse);
+            sx=sc*1.25; sy=sc*1.25; sz=sc*0.96;
+          }
+          x=clamp(x,u1+8,u2-8); y=clamp(y,v1+8,v2-8);
+          const target=p.layer==='core'?this.cloudCore:(p.layer==='top'?this.cloudTop:this.cloudMid);
+          if(target.count < target.instanceMatrix.count){
+            this.place(target,x,y,z,sx,sy,sz,p.spin+age*0.6,age*0.35,age*0.25);
+          }
+        }
+      }
+
+      // 9) Lingering after-smoke drifting softly behind the settled outcome card (from 2.1s onward until restart/skip)
+      if(elapsedSec>=2.05){
+        const lingerBlend=smooth(clamp((elapsedSec-2.05)/0.75,0,1));
+        for(const p of b.lingerPuffs){
+          const cycle=(p.phase+elapsedSec*p.speed)%1;
+          const env=Math.sin(cycle*Math.PI)*lingerBlend;
+          if(env<0.05) continue;
+          const r=p.r*(0.6+cycle*1.5);
+          const x=clamp(c.x+Math.cos(p.ang+cycle*1.1)*r,u1+8,u2-8);
+          const y=clamp(c.y+Math.sin(p.ang+cycle*1.1)*r,v1+8,v2-8);
+          const z=lerp(-14, 72, cycle);
+          const sc=p.scale*(0.65+0.75*cycle)*env;
+          const target=cycle>0.62?this.cloudTop:this.cloudMid;
+          if(target.count < target.instanceMatrix.count){
+            this.place(target,x,y,z,sc*1.22,sc*1.22,sc*0.86,p.spin+cycle*1.8,0,0);
+          }
+        }
+      }
+
+      for(const m of batches) if(m) m.instanceMatrix.needsUpdate=true;
     }
     update(now){
       if(this.disposed||!this.visible||!this.board)return;
@@ -719,6 +1302,26 @@
       const row=Math.floor((this.point.y-this.yEdges[0])/this.cellH);
       return row>=0&&row<this.rows?row*this.cols+col:-1;
     }
+    blastDiagnostics() {
+      const b = this.blast;
+      return {
+        active: !!b,
+        still: !!b?.still,
+        hitIndex: b?.index ?? null,
+        elapsedMs: b ? Math.round(performance.now() - b.time) : 0,
+        waveVisible: !!this.wave?.visible,
+        streetFlashVisible: !!this.streetFlash?.visible,
+        blastShards: this.shards?.count || 0,
+        facadeDebris: this.facadeDebris?.count || 0,
+        signDebris: this.signDebris?.count || 0,
+        carDebris: this.carDebris?.count || 0,
+        streetDust: this.streetDust?.count || 0,
+        cloudCore: this.cloudCore?.count || 0,
+        cloudMid: this.cloudMid?.count || 0,
+        cloudTop: this.cloudTop?.count || 0,
+        summary: b?.summary || null
+      };
+    }
     diagnostics() {
       return {revision:this.T.REVISION,visible:this.visible,fade:this.fade,rows:this.rows||0,cols:this.cols||0,
         glyphYawDegrees:Math.atan2(this.glyphRight.value.y,this.glyphRight.value.x)/radians,
@@ -730,7 +1333,7 @@
         peakShards:this.peakShards,
         fxSeed:this.fxSeed,
         lastSpawnSummary:this.lastSpawnSummary,
-        opening:this.tweens.size,blast:this.blast?.index??null,meshBatches:this.rows?this.batches.length:0,
+        opening:this.tweens.size,blast:this.blast?.index??null,blastDetail:this.blastDiagnostics(),meshBatches:this.rows?this.batches.length:0,
         center:[...this.center]};
     }
     dispose(){

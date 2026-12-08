@@ -87,6 +87,7 @@
       this.layers=[];this.sources=[];this.roads=[];this.paths=[];this.trees=[];this.lamps=[];this.traffic=[];this.people=[];
       this.network=new Map();this.roadIndex=new SpatialIndex();this.walls=new SpatialIndex();
       this.last=0;this.clock=0;this.elevations=new Map();this.disposed=false;
+      this.blast=null;this.lastBlastDiag={active:false,reactingVehicles:0,maxVehicleBounce:0};
       this.refresh=()=>{this.eye=null;this.last=0;this.map.triggerRepaint();};
       this.frame=()=>this.render();this.end=()=>this.destroy();
       this.native.on('preRender',this.frame);this.e8.attachEvent('destroy',this.end);
@@ -706,21 +707,61 @@
       return {x:q.x+q.e.dy*side,y:q.y-q.e.dx*side,z:q.z,angle:Math.atan2(q.e.dy,q.e.dx)+turn,
         stride:(s<=n||back&&s<=2*n+pause)?Math.sin(s*5.7)*.43:0,w};
     }
+    triggerBlastReaction(lngLatPoint, startMs = performance.now()){
+      if(!Array.isArray(lngLatPoint)||lngLatPoint.length<2)return;
+      const bx=(lngLatPoint[0]-anchor[0])*eastDegree;
+      const by=(lngLatPoint[1]-anchor[1])*metres;
+      this.blast={x:bx,y:by,startMs};
+      this.last=0;
+      this.map.triggerRepaint();
+    }
+    clearBlastReaction(){
+      this.blast=null;
+      this.lastBlastDiag={active:false,reactingVehicles:0,maxVehicleBounce:0};
+      this.last=0;
+      if(this.readyToDraw&&!this.disposed){
+        const eye=this.camera();
+        if(eye)this.drawActors(eye);
+      }
+      this.map.triggerRepaint();
+    }
+    blastDiagnostics(){return {...this.lastBlastDiag};}
     drawActors(eye){
       const b=this.batches,keys=['cars','buses','car-headlights','car-taillights','car-beams','walkers','legs0','legs1','arms0','arms1'];this.clear(keys);
       const radius=eye.z<16?1000:eye.z<18?500:250;
+      const blastSec=this.blast&&!this.reduced?Math.max(0,(performance.now()-this.blast.startMs)/1000):0;
+      const blastOn=!!(this.blast&&!this.reduced&&blastSec>0&&blastSec<2.55);
+      let reacting=0, maxBounce=0;
       const cars=this.traffic.filter(v=>!v.terminal).map(v=>this.carPose(v)).filter(p=>!occupiedBySample(p.x,p.y));
       for(const {p} of this.nearest(cars,eye,eye.mobile?27:53,radius)){
-        const vehicle=p.v.bus?b.buses:b.cars,z=this.heightAt(p.x,p.y,p.z)+.17;
-        this.addInstance(vehicle,p.x,p.y,z,p.angle,1,1,1,p.v.bus?null:this.carColors[Math.floor(rand(p.v.seed+17)*7)]);
+        const vehicle=p.v.bus?b.buses:b.cars;
+        let bounceZ=0, tilt=0;
+        if(blastOn){
+          const dist=Math.hypot(p.x-this.blast.x,p.y-this.blast.y);
+          if(dist<360){
+            const delay=clamp(dist/160,0.16,0.75);
+            const lt=blastSec-delay;
+            if(lt>0&&lt<1.2){
+              const u=lt/1.2, falloff=Math.max(0.32,1-dist/360);
+              const amp=(p.v.bus?0.9:1.45)*falloff;
+              bounceZ=amp*Math.abs(Math.sin(u*Math.PI*1.5))*Math.exp(-u*2.4);
+              tilt=Math.sin(u*Math.PI*2.2)*Math.exp(-u*2.7)*0.22*falloff;
+              if(bounceZ>0.02)reacting++;
+              if(bounceZ>maxBounce)maxBounce=bounceZ;
+            }
+          }
+        }
+        const z=this.heightAt(p.x,p.y,p.z)+.17+bounceZ;
+        this.addInstance(vehicle,p.x,p.y,z,p.angle,1,1,1,p.v.bus?null:this.carColors[Math.floor(rand(p.v.seed+17)*7)],tilt);
         const halfL=p.v.bus?5.55:2.25, halfW=p.v.bus?.92:.66, hZ=p.v.bus?.86:.64;
         const fx=Math.cos(p.angle),fy=Math.sin(p.angle),rx=-fy,ry=fx;
         for(const side of [-1,1]){
           this.addInstance(b['car-headlights'],p.x+fx*halfL+rx*halfW*side,p.y+fy*halfL+ry*halfW*side,z+hZ,p.angle,1,1,1);
           this.addInstance(b['car-taillights'],p.x-fx*halfL+rx*halfW*side,p.y-fy*halfL+ry*halfW*side,z+hZ,p.angle,1,1,1);
         }
-        this.addInstance(b['car-beams'],p.x+fx*(halfL-.1),p.y+fy*(halfL-.1),z+.12,p.angle,p.v.bus?12.5:9.5,halfW*4.2,1);
+        this.addInstance(b['car-beams'],p.x+fx*(halfL-.1),p.y+fy*(halfL-.1),z-bounceZ+.12,p.angle,p.v.bus?12.5:9.5,halfW*4.2,1);
       }
+      this.lastBlastDiag={active:blastOn,reactingVehicles:reacting,maxVehicleBounce:+maxBounce.toFixed(3)};
       const people=this.people.map(v=>this.walkerPose(v)).filter(p=>!occupiedBySample(p.x,p.y));
       for(const {p} of this.nearest(people,eye,eye.mobile?25:50,radius*.82)){
         const z=this.heightAt(p.x,p.y,p.z)+(p.w.line.p.path?.17:.28);
@@ -745,9 +786,10 @@
       const now=performance.now();
       const changed=!this.eye||Math.hypot(this.eye.x-eye.x,this.eye.y-eye.y)>16||Math.abs(this.eye.z-eye.z)>.15||this.eye.mobile!==eye.mobile;
       if(changed){this.drawFurniture(eye);this.eye=eye;}
-      const animate=!this.reduced&&eye.z>=14.5;
-      // Far aerial views need fewer animation frames; camera movement remains at the SDK rate.
-      const period=eye.z>=17?45:100;
+      const blastActive=!!(this.blast&&!this.reduced&&(performance.now()-this.blast.startMs)<2600);
+      const animate=!this.reduced&&(eye.z>=14.5||blastActive);
+      // Far aerial views need fewer animation frames; during blast, animate smoothly at ~30fps.
+      const period=blastActive?30:(eye.z>=17?45:100);
       if(changed||(!this.reduced&&now-(this.last||0)>=period)){
         const dt=animate&&this.last?Math.min((now-this.last)/1000,.3):0;
         this.last=now;this.clock+=dt;

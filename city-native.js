@@ -372,6 +372,80 @@
     return [anchor[0] + east / (6371008.8 * Math.cos(latitude) * rad),
       anchor[1] + north / (6371008.8 * rad)];
   }
+  function lngLatToLocalXZ(lng, lat) {
+    const east = (lng - anchor[0]) * (6371008.8 * Math.cos(latitude) * rad);
+    const north = (lat - anchor[1]) * (6371008.8 * rad);
+    const x = sin * east + cos * north;
+    const y = -cos * east + sin * north;
+    return { x, z: -y };
+  }
+  function makeSwayingSignsBatch(T, parent) {
+    const stations = [
+      { x: -74, z: -10.8, y: 4.35, color: '#395750' },
+      { x: -52, z: -10.8, y: 4.55, color: '#6b5344' },
+      { x: -30, z: -10.8, y: 4.35, color: '#78634a' },
+      { x: -11, z: -10.8, y: 4.45, color: '#465d5c' },
+      { x:  16, z: -10.8, y: 4.40, color: '#5c4b3c' },
+      { x:  36, z: -10.8, y: 4.55, color: '#3d5852' },
+      { x:  54, z: -10.8, y: 4.35, color: '#4b5c62' }
+    ];
+    const geo = new T.BoxGeometry(0.14, 1.35, 1.55);
+    // Pivot around top mounting bracket (y = +0.675) so signs swing naturally like real hanging signs
+    geo.translate(0, -0.675, 0);
+    const mat = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.15 });
+    const mesh = new T.InstancedMesh(geo, mat, stations.length);
+    mesh.name = 'Arcade_projecting_signs';
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 3;
+    const dummy = new T.Object3D();
+    const col = new T.Color();
+    for (let i = 0; i < stations.length; i++) {
+      const s = stations[i];
+      dummy.position.set(s.x, s.y + 0.675, s.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      col.set(s.color);
+      mesh.setColorAt(i, col);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    parent.add(mesh);
+    let maxSwayRad = 0;
+    return {
+      mesh,
+      update(blast, elapsedSec) {
+        maxSwayRad = 0;
+        for (let i = 0; i < stations.length; i++) {
+          const s = stations[i];
+          let swayZ = 0, swayX = 0;
+          if (blast && elapsedSec > 0 && elapsedSec < 2.6) {
+            const dist = Math.hypot(s.x - blast.x, s.z - blast.z);
+            const delay = Math.min(0.75, Math.max(0.16, dist / 155));
+            const localT = elapsedSec - delay;
+            if (localT > 0) {
+              const falloff = Math.max(0.35, 1 - dist / 460);
+              const env = Math.exp(-localT * 1.9) * Math.min(1, localT / 0.08);
+              swayZ = Math.sin(localT * (10.5 + (i % 3) * 1.6)) * 0.72 * env * falloff;
+              swayX = Math.cos(localT * (8.2 + (i % 2) * 1.4)) * 0.24 * env * falloff;
+              maxSwayRad = Math.max(maxSwayRad, Math.abs(swayZ));
+            }
+          }
+          dummy.position.set(s.x, s.y + 0.675, s.z);
+          dummy.rotation.set(swayX, 0, swayZ);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+      },
+      getMaxSway() { return +maxSwayRad.toFixed(4); },
+      dispose() {
+        mesh.removeFromParent(); mesh.dispose(); geo.dispose(); mat.dispose();
+      }
+    };
+  }
   function geographicRing(points) {
     const ring = points.map(([x,y]) => localToLngLat(x,y));
     if (ring.at(-1)[0] !== ring[0][0] || ring.at(-1)[1] !== ring[0][1]) ring.push(ring[0]);
@@ -451,6 +525,7 @@
         this.trafficBounds.extend(localToLngLat(x,y));
       this.items=[]; this.models={}; this.parts={}; this.cleanup=[];
       this.clock=0; this.last=0; this.status='loading'; this.object=null;
+      this.blast=null; this.lastBlastDiag={ active:false, maxVehicleBounce:0, maxSignSway:0, reactingVehicles:0 };
       this.traffic=[
         {kind:'bus',dir:-1,x:23,lane:-2.7,front:5.615,cruise:5.6,speed:3.0,clear:-1},
         {kind:'sedan',dir:1,x:-15,lane:3.1,front:2.385,cruise:6.4,speed:2.3,clear:-1},
@@ -506,6 +581,8 @@
         const lampPos=bulbs?.userData?.lamp_positions?JSON.parse(bulbs.userData.lamp_positions):[];
         this.lampPools=makeLampPoolBatch(this.context.three.THREE,this.object,lampPos);
         this.cleanup.push(()=>this.lampPools.dispose());
+        this.swayingSigns=makeSwayingSignsBatch(this.context.three.THREE,this.object);
+        this.cleanup.push(()=>this.swayingSigns.dispose());
         this.lightNodes={
           bulbs,
           arcade:this.object.getObjectByName('Arcade_warm_recessed_lights'),
@@ -569,28 +646,71 @@
         if(i) {model.add(tree); this.cleanup.push(()=>tree.removeFromParent());}
       }
     }
+    triggerBlastReaction(lngLat, startMs = performance.now()) {
+      if (!Array.isArray(lngLat) || lngLat.length < 2) return;
+      const local = lngLatToLocalXZ(lngLat[0], lngLat[1]);
+      this.blast = { x: local.x, z: local.z, startMs };
+      this.map.triggerRepaint();
+    }
+    clearBlastReaction() {
+      this.blast = null;
+      this.lastBlastDiag = { active: false, maxVehicleBounce: 0, maxSignSway: 0, reactingVehicles: 0 };
+      if (this.status === 'ready') this.updateActors();
+      this.map.triggerRepaint();
+    }
+    blastDiagnostics() {
+      return { ...this.lastBlastDiag };
+    }
+    vehicleBounce(vx, vz, isBus, elapsedSec) {
+      if (!this.blast || this.reduced || elapsedSec <= 0 || elapsedSec > 2.4) return { y: 0, rx: 0, rz: 0 };
+      const dist = Math.hypot(vx - this.blast.x, vz - this.blast.z);
+      const delay = Math.min(0.68, Math.max(0.15, dist / 160));
+      const localT = elapsedSec - delay;
+      if (localT <= 0 || localT > 1.25) return { y: 0, rx: 0, rz: 0 };
+      const u = localT / 1.25;
+      const falloff = Math.max(0.35, 1 - dist / 540);
+      const amp = (isBus ? 0.92 : 1.48) * falloff;
+      const y = amp * Math.abs(Math.sin(u * Math.PI * 1.5)) * Math.exp(-u * 2.4);
+      const rx = Math.sin(u * Math.PI * 2.2) * Math.exp(-u * 2.7) * (isBus ? 0.12 : 0.22) * falloff;
+      const rz = Math.cos(u * Math.PI * 2.7) * Math.exp(-u * 2.7) * (isBus ? 0.09 : 0.16) * falloff;
+      return { y, rx, rz };
+    }
     updateActors() {
       const t=this.clock;
       const [bus,car,cab,cross]=this.traffic;
       this.signals.update(t);
+      const blastSec = this.blast ? Math.max(0, (performance.now() - this.blast.startMs) / 1000) : 0;
       const busPose=mainRoadPose(bus,Math.PI);
       const carPose=mainRoadPose(car,0);
       const cabPose=mainRoadPose(cab,0);
-      this.bus.position.set(busPose.x,.035,busPose.z);
-      this.bus.rotation.y=busPose.yaw;
-      this.car.position.set(carPose.x,.035,carPose.z);
-      this.car.rotation.y=carPose.yaw;
-      this.crossCar.position.set(cross.lane,.035,cross.x);
-      this.crossCar.rotation.y=-Math.PI/2;
+      const bBus=this.vehicleBounce(busPose.x,busPose.z,true,blastSec);
+      const bCar=this.vehicleBounce(carPose.x,carPose.z,false,blastSec);
+      const bCab=this.vehicleBounce(cabPose.x,cabPose.z,false,blastSec);
+      const bCross=this.vehicleBounce(cross.lane,cross.x,false,blastSec);
+      this.bus.position.set(busPose.x,.035+bBus.y,busPose.z);
+      this.bus.rotation.set(bBus.rx,busPose.yaw,bBus.rz);
+      this.car.position.set(carPose.x,.035+bCar.y,carPose.z);
+      this.car.rotation.set(bCar.rx,carPose.yaw,bCar.rz);
+      this.crossCar.position.set(cross.lane,.035+bCross.y,cross.x);
+      this.crossCar.rotation.set(bCross.rx,-Math.PI/2,bCross.rz);
       const sedan=this.models.sedan?.model, taxi=this.models.taxi?.model;
-      if (sedan) {sedan.position.set(carPose.x,.035,carPose.z); sedan.rotation.y=carPose.yaw-Math.PI/2;}
-      if (taxi) {taxi.position.set(cabPose.x,.035,cabPose.z); taxi.rotation.y=cabPose.yaw-Math.PI/2;}
+      if (sedan) {sedan.position.set(carPose.x,.035+bCar.y,carPose.z); sedan.rotation.set(bCar.rx,carPose.yaw-Math.PI/2,bCar.rz);}
+      if (taxi) {taxi.position.set(cabPose.x,.035+bCab.y,cabPose.z); taxi.rotation.set(bCab.rx,cabPose.yaw-Math.PI/2,bCab.rz);}
+      this.swayingSigns?.update(this.reduced ? null : this.blast, blastSec);
+      const bounces=[bBus.y,bCar.y,bCab.y,bCross.y];
+      this.lastBlastDiag={
+        active: !!(this.blast && blastSec < 2.6),
+        maxVehicleBounce: +Math.max(0,...bounces).toFixed(3),
+        maxSignSway: this.swayingSigns?.getMaxSway() ?? 0,
+        reactingVehicles: bounces.filter(v => v > 0.02).length
+      };
       if (this.contactShadows) {
         this.contactShadows.reset();
-        this.contactShadows.put(busPose.x,.058,busPose.z,12.2,3.25,busPose.yaw-Math.PI);
-        this.contactShadows.put(carPose.x,.058,carPose.z,5.3,2.35,carPose.yaw);
-        this.contactShadows.put(cabPose.x,.058,cabPose.z,5.2,2.30,cabPose.yaw);
-        this.contactShadows.put(cross.lane,.058,cross.x,5.2,2.30,-Math.PI/2);
+        const sh = b => Math.max(0.62, 1 - b * 0.22);
+        this.contactShadows.put(busPose.x,.058,busPose.z,12.2*sh(bBus.y),3.25*sh(bBus.y),busPose.yaw-Math.PI);
+        this.contactShadows.put(carPose.x,.058,carPose.z,5.3*sh(bCar.y),2.35*sh(bCar.y),carPose.yaw);
+        this.contactShadows.put(cabPose.x,.058,cabPose.z,5.2*sh(bCab.y),2.30*sh(bCab.y),cabPose.yaw);
+        this.contactShadows.put(cross.lane,.058,cross.x,5.2*sh(bCross.y),2.30*sh(bCross.y),-Math.PI/2);
       }
       if (this.vehicleLights) {
         this.vehicleLights.reset();
@@ -648,7 +768,8 @@
       if (this.status!=='ready') return;
       const visible=this.map.getZoom()>=this.minZoom;
       const inView=visible && this.map.getBounds().intersects(this.trafficBounds);
-      const animate=inView && !this.reduced && !document.hidden;
+      const blastActive=!!(this.blast && !this.reduced && (performance.now()-this.blast.startMs)<2650);
+      const animate=(inView || blastActive) && !this.reduced && !document.hidden;
       for (const [key,{model}] of Object.entries(this.models)) {
         model.visible=visible && (key==='street' || this.map.getZoom()>=16);
       }

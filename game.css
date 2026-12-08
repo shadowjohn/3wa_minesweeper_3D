@@ -96,13 +96,60 @@ svg use { pointer-events: none; }
 .drawer a { font-size: 12px; color: var(--mint); }
 .source { pointer-events: none; right: max(7px,env(safe-area-inset-right)); bottom: 34px; max-width: min(40vw,420px); color: white; background: #10251dd9; border-radius: 5px; font-size: 10px; padding: 3px 6px; }
 .source:empty { display: none; }
-.outcome { max-width: min(380px,95%); right: var(--edge); bottom: calc(var(--bottom) + 40px); padding: 13px 16px; animation: settle .22s ease-out; }
+.outcome { max-width: min(390px,calc(100vw - 2 * var(--edge))); right: var(--edge); bottom: calc(var(--bottom) + 46px); padding: 15px 18px; animation: settle .22s ease-out; z-index: 8; }
 .outcome h2 { font-size: 20px; margin: 0; }
 .outcome p { font-size: 13px; margin: 4px 0 0; color: var(--faint); }
-.end-actions { display: flex; gap: 8px; margin-top: 12px; }
-.end-actions button { font-weight: 700; padding: 7px 12px; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); }
-.end-actions button.solid { color: #143127; border-color: transparent; background: var(--mint); }
+.end-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; justify-content: flex-end; }
+.end-actions button { font-weight: 700; min-height: 44px; padding: 9px 16px; background: rgba(16, 42, 36, .78); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); white-space: nowrap; }
+.end-actions button.solid { color: #0e281f; border-color: transparent; background: var(--mint); box-shadow: 0 3px 14px rgba(167, 243, 205, .28); }
+.end-actions button.solid:hover { background: #c2fae0; }
+.end-actions button:focus-visible { outline: 3px solid var(--warm); outline-offset: 2px; }
 @keyframes settle { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* Shockwave visual-only jolt on map canvas + non-interactive HUD panels (never shifts clickable buttons!) */
+@keyframes blast-cam-jolt {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  12%  { transform: translate3d(-11px, 9px, 0) scale(1.016); }
+  26%  { transform: translate3d(10px, -8px, 0) scale(1.013); }
+  42%  { transform: translate3d(-7px, 5px, 0) scale(1.009); }
+  58%  { transform: translate3d(5px, -4px, 0) scale(1.005); }
+  76%  { transform: translate3d(-3px, 2px, 0) scale(1.002); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes blast-hud-jolt {
+  0%   { transform: translate3d(0, 0, 0); border-color: var(--line); }
+  12%  { transform: translate3d(-7px, 6px, 0); border-color: rgba(255, 199, 131, .92); box-shadow: 0 0 22px rgba(255, 142, 54, .42); }
+  28%  { transform: translate3d(7px, -5px, 0); border-color: rgba(255, 199, 131, .76); }
+  46%  { transform: translate3d(-5px, 3px, 0); border-color: rgba(255, 199, 131, .52); }
+  68%  { transform: translate3d(3px, -2px, 0); border-color: rgba(255, 199, 131, .34); }
+  100% { transform: translate3d(0, 0, 0); border-color: var(--line); }
+}
+.game-shell.is-blast-shake #world canvas {
+  animation: blast-cam-jolt 560ms cubic-bezier(.22, .82, .35, 1) both;
+  transform-origin: center center;
+}
+.game-shell.is-blast-shake .mast,
+.game-shell.is-blast-shake .telemetry {
+  animation: blast-hud-jolt 560ms cubic-bezier(.22, .82, .35, 1) both;
+}
+.game-shell.is-blast-static .telemetry,
+.game-shell.is-blast-static .mast {
+  border-color: rgba(255, 199, 131, .82);
+  box-shadow: 0 0 18px rgba(255, 142, 54, .28);
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-shell.is-blast-shake #world canvas,
+  .game-shell.is-blast-shake .mast,
+  .game-shell.is-blast-shake .telemetry {
+    animation: none !important;
+    transform: none !important;
+  }
+  .game-shell.is-blast-shake .telemetry,
+  .game-shell.is-blast-shake .mast {
+    border-color: rgba(255, 199, 131, .82);
+    box-shadow: 0 0 18px rgba(255, 142, 54, .28);
+  }
+}
 .game-shell.is-street .mast {
   padding: 7px 12px;
   background: rgba(12, 33, 29, .62);
@@ -150,8 +197,10 @@ noscript { position: fixed; inset: 40% auto auto 5%; background: var(--panel); p
   .controls > button > svg, .controls > details > summary > svg, .level-select > svg { width: 17px; height: 17px; }
   .level-select select { font-size: 12px; }
   .drawer { position: fixed; right: auto; left: var(--edge); bottom: calc(var(--bottom) + 58px); }
-  .outcome { right: auto; left: var(--edge); bottom: calc(var(--bottom) + 92px); }
-  .source { display: none; }
+  .outcome { right: max(var(--edge), env(safe-area-inset-right)); left: max(var(--edge), env(safe-area-inset-left)); bottom: calc(var(--bottom) + 102px); max-width: none; }
+  .end-actions { justify-content: stretch; }
+  .end-actions button { flex: 1 1 auto; }
+  .source, .maplibregl-ctrl-attrib, .maplibregl-ctrl-bottom-left { display: none !important; }
 }
 @media(max-width: 370px) {
   .controls > #home > span, .level-select > svg { display: none; }
