@@ -5,10 +5,11 @@
   const level = el('difficulty');
   if ([...level.options].some(o => o.value === params.get('difficulty'))) level.value = params.get('difficulty');
   const seed = params.has('seed') ? params.get('seed').slice(0, 80) : undefined;
+  const fxSeed = params.has('fxSeed') ? params.get('fxSeed').slice(0, 80) : undefined;
   let game = new MineGame(level.value, seed);
   let markMode = false, planar = false, street = false, transition = 0;
   let gainTimeout, resultTimeout, sessionEnded = false;
-  const sound = new MineSound();
+  const sound = new MineSound({ fxSeed });
   // Install before the map's capture-phase input so even the first flip can sound.
   const primeSound = event => {
     if (!sound.enabled || sound.context?.state === 'running' || !event.isTrusted || event.composedPath().includes(el('audio'))) return;
@@ -62,7 +63,7 @@
     world.setBoard(game, {...change, reducedMotion: false});
     hud();
     if (move === 'mark' && oldMark !== game.cells[index].mark) {
-      sound.click();
+      sound.mark(game.cells[index].mark);
       status({ flag:'已插旗', question:'已標為問號', '':'已清除標記' }[game.cells[index].mark]);
     }
     if (change.revealed.length) {
@@ -228,6 +229,22 @@
   audioButton.disabled = !sound.supported;
   if (audioButton.disabled) audioButton.title = '此瀏覽器未提供遊戲音效';
   pressed('audio', sound.enabled);
+  const packButton = el('sound-pack');
+  const syncPackLabel = () => {
+    if (packButton) packButton.querySelector('strong').textContent = sound.pack.name;
+  };
+  syncPackLabel();
+  if (packButton) {
+    packButton.disabled = !sound.supported;
+    packButton.onclick = async event => {
+      sound.cyclePack();
+      syncPackLabel();
+      status('切換音效：' + sound.pack.name);
+      if (sound.enabled && event.isTrusted) {
+        if (await sound.unlock()) sound.click(1);
+      }
+    };
+  }
   audioButton.onclick = async event => {
     sound.setEnabled(!sound.enabled);
     pressed('audio', sound.enabled);

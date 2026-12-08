@@ -1,123 +1,375 @@
-/* Original synthesized cues. Open the audio device inside a user gesture. */
-class MineSound {
-  constructor() {
-    this.supported = !!(window.AudioContext || window.webkitAudioContext);
-    this.enabled = this.supported;
-    this.sources = new Set();
-    this.pending = null;
+/* Original synthesized tempered-glass cues with 3 selectable A/B/C packs,
+   independent FX PRNG variation, limiter clipping protection, and voice cap.
+   Audio device opens strictly inside a user gesture. */
+(() => {
+  'use strict';
+  const MAX_VOICES = 28;
+  const PACKS = Object.freeze({
+    A: Object.freeze({
+      id: 'A',
+      name: '清脆鋼化玻璃 (A)',
+      crackBand: [4200, 1850],
+      crackDur: 0.032,
+      bodyTone: [540, 215],
+      glassModes: [2680, 4310, 5890],
+      dropBand: [3150, 6300],
+      dropCount: [3, 4],
+      cascadeBase: 520,
+      cascadeStep: 2,
+      flagTone: [880, 1320],
+      impactSub: [118, 34],
+      impactMid: [265, 62],
+      impactNoise: [3400, 125],
+      impactRain: 9
+    }),
+    B: Object.freeze({
+      id: 'B',
+      name: '厚切建築玻璃 (B)',
+      crackBand: [2650, 1120],
+      crackDur: 0.044,
+      bodyTone: [390, 152],
+      glassModes: [1760, 2940, 4120],
+      dropBand: [2100, 4350],
+      dropCount: [3, 4],
+      cascadeBase: 392,
+      cascadeStep: 2,
+      flagTone: [660, 990],
+      impactSub: [96, 28],
+      impactMid: [215, 48],
+      impactNoise: [2500, 95],
+      impactRain: 10
+    }),
+    C: Object.freeze({
+      id: 'C',
+      name: '晶透微光玻璃 (C)',
+      crackBand: [5600, 2750],
+      crackDur: 0.026,
+      bodyTone: [680, 290],
+      glassModes: [3580, 5340, 7180],
+      dropBand: [4100, 7600],
+      dropCount: [4, 5],
+      cascadeBase: 587,
+      cascadeStep: 2.5,
+      flagTone: [1046, 1568],
+      impactSub: [132, 38],
+      impactMid: [310, 74],
+      impactNoise: [4400, 150],
+      impactRain: 10
+    })
+  });
+
+  function hashSeed(seed) {
+    let h = 2166136261 >>> 0;
+    const s = String(seed);
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0) || 0x9e3779b9;
+  }
+  function createRng(seed) {
+    let a = hashSeed(seed);
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
   }
 
-  setEnabled(enabled) {
-    this.enabled = this.supported && enabled;
-    if (!this.enabled) this.stop();
-  }
+  class MineSound {
+    constructor({ pack, fxSeed } = {}) {
+      this.supported = !!(window.AudioContext || window.webkitAudioContext);
+      this.enabled = this.supported;
+      this.sources = new Set();
+      this.voiceMeta = new Map();
+      this.pending = null;
+      this.peakVoices = 0;
+      this.lastCueSummary = null;
+      const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
+      const initialPack = (pack ?? params?.get('soundPack') ?? 'A').toUpperCase();
+      this.packId = PACKS[initialPack] ? initialPack : 'A';
+      this.setFxSeed(fxSeed ?? params?.get('fxSeed') ?? ('sfx-' + Date.now() + '-' + Math.floor(Math.random() * 1e6)));
+    }
 
-  async unlock() {
-    if (!this.enabled) return false;
-    try {
-      if (!this.context || this.context.state === 'closed') {
-        const Audio = window.AudioContext || window.webkitAudioContext;
-        const ctx = new Audio();
-        this.master = ctx.createGain();
-        this.master.gain.value = 0.48;
-        this.master.connect(ctx.destination);
-        this.noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 1.5), ctx.sampleRate);
-        const samples = this.noise.getChannelData(0);
-        for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
-        this.context = ctx;
+    get pack() { return PACKS[this.packId] || PACKS.A; }
+
+    setPack(id) {
+      const key = String(id || 'A').toUpperCase();
+      if (!PACKS[key]) return this.packId;
+      this.packId = key;
+      return this.packId;
+    }
+
+    cyclePack() {
+      const order = ['A', 'B', 'C'];
+      const next = order[(order.indexOf(this.packId) + 1) % order.length];
+      return this.setPack(next);
+    }
+
+    setFxSeed(seed) {
+      this.fxSeed = String(seed);
+      this.rng = createRng(this.fxSeed);
+    }
+
+    setEnabled(enabled) {
+      this.enabled = this.supported && enabled;
+      if (!this.enabled) this.stop();
+    }
+
+    async unlock() {
+      if (!this.enabled) return false;
+      try {
+        if (!this.context || this.context.state === 'closed') {
+          const Audio = window.AudioContext || window.webkitAudioContext;
+          const ctx = new Audio();
+          // Limiter / soft compressor on master bus prevents clipping during big cascades & impacts
+          this.limiter = ctx.createDynamicsCompressor();
+          this.limiter.threshold.value = -6;
+          this.limiter.knee.value = 6;
+          this.limiter.ratio.value = 12;
+          this.limiter.attack.value = 0.002;
+          this.limiter.release.value = 0.09;
+          this.master = ctx.createGain();
+          this.master.gain.value = 0.68;
+          this.limiter.connect(this.master);
+          this.master.connect(ctx.destination);
+          // Deterministic noise buffer so audio variation stays reproducible under fixed fxSeed
+          this.noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 1.6), ctx.sampleRate);
+          const samples = this.noise.getChannelData(0);
+          const noiseRng = createRng('mine-glass-noise-v1');
+          for (let i = 0; i < samples.length; i++) samples[i] = noiseRng() * 2 - 1;
+          this.context = ctx;
+        }
+        if (this.context.state !== 'running') {
+          this.resuming ??= this.context.resume().finally(() => { this.resuming = null; });
+          await this.resuming;
+        }
+        if (!this.enabled || this.context.state !== 'running') return false;
+        const cue = this.pending;
+        this.pending = null;
+        cue?.();
+        return true;
+      } catch {
+        this.pending = null;
+        return false;
       }
-      if (this.context.state !== 'running') {
-        this.resuming ??= this.context.resume().finally(() => { this.resuming = null; });
-        await this.resuming;
-      }
-      if (!this.enabled || this.context.state !== 'running') return false;
-      const cue = this.pending;
-      this.pending = null;
-      cue?.();
-      return true;
-    } catch {
-      this.pending = null;
+    }
+
+    canPlay(cue) {
+      if (!this.enabled) return false;
+      if (this.context?.state === 'running') return true;
+      this.pending = cue;
       return false;
     }
-  }
 
-  canPlay(cue) {
-    if (!this.enabled) return false;
-    if (this.context?.state === 'running') return true;
-    // Keep the current board action while the device opens. A later action
-    // supersedes it; muting or leaving the tab clears it.
-    this.pending = cue;
-    return false;
-  }
+    enforceVoiceCap(priority) {
+      while (this.sources.size >= MAX_VOICES) {
+        let victim = null;
+        let victimPrio = Infinity;
+        let victimTime = Infinity;
+        for (const [src, meta] of this.voiceMeta.entries()) {
+          if (meta.priority < victimPrio || (meta.priority === victimPrio && meta.when < victimTime)) {
+            victim = src; victimPrio = meta.priority; victimTime = meta.when;
+          }
+        }
+        if (!victim || victimPrio > priority) return false;
+        try { victim.stop(); } catch { /* ended */ }
+        this.sources.delete(victim);
+        this.voiceMeta.delete(victim);
+      }
+      return true;
+    }
 
-  voice(source, endNode, when, duration, volume) {
-    const env = this.context.createGain();
-    env.gain.setValueAtTime(0.0001, when);
-    env.gain.exponentialRampToValueAtTime(volume, when + 0.009);
-    env.gain.exponentialRampToValueAtTime(0.0001, when + duration);
-    endNode.connect(env).connect(this.master);
-    this.sources.add(source);
-    source.onended = () => {
-      this.sources.delete(source);
-      source.disconnect();
-      endNode.disconnect();
-      env.disconnect();
-    };
-    source.start(when);
-    source.stop(when + duration + 0.015);
-  }
+    voice(source, endNode, when, duration, volume, priority = 1, attack = 0.004) {
+      if (!this.enforceVoiceCap(priority)) return false;
+      const env = this.context.createGain();
+      const safeVol = Math.max(0.0005, Math.min(0.85, volume));
+      env.gain.setValueAtTime(0.0001, when);
+      env.gain.exponentialRampToValueAtTime(safeVol, when + attack);
+      env.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+      endNode.connect(env).connect(this.limiter);
+      this.sources.add(source);
+      this.voiceMeta.set(source, { priority, when });
+      if (this.sources.size > this.peakVoices) this.peakVoices = this.sources.size;
+      source.onended = () => {
+        this.sources.delete(source);
+        this.voiceMeta.delete(source);
+        try { source.disconnect(); } catch {}
+        try { endNode.disconnect(); } catch {}
+        try { env.disconnect(); } catch {}
+      };
+      source.start(when);
+      source.stop(when + duration + 0.018);
+      return true;
+    }
 
-  tone(when, frequency, tail, duration, volume, type = 'sine') {
-    const osc = this.context.createOscillator();
-    osc.type = type;
-    osc.frequency.setValueAtTime(frequency, when);
-    osc.frequency.exponentialRampToValueAtTime(tail, when + duration);
-    this.voice(osc, osc, when, duration, volume);
-  }
+    tone(when, frequency, tail, duration, volume, type = 'sine', priority = 1, attack = 0.004) {
+      const osc = this.context.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(20, frequency), when);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, tail), when + duration);
+      return this.voice(osc, osc, when, duration, volume, priority, attack);
+    }
 
-  grain(when, pitch, tail, duration, volume, type) {
-    const source = this.context.createBufferSource();
-    source.buffer = this.noise;
-    const filter = this.context.createBiquadFilter();
-    filter.type = type;
-    filter.frequency.setValueAtTime(pitch, when);
-    filter.frequency.exponentialRampToValueAtTime(tail, when + duration);
-    source.connect(filter);
-    this.voice(source, filter, when, duration, volume);
-  }
+    grain(when, pitch, tail, duration, volume, type = 'bandpass', q = 2.4, priority = 1, attack = 0.002) {
+      const source = this.context.createBufferSource();
+      source.buffer = this.noise;
+      const filter = this.context.createBiquadFilter();
+      filter.type = type;
+      filter.Q.value = q;
+      filter.frequency.setValueAtTime(Math.max(40, pitch), when);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(40, tail), when + duration);
+      source.connect(filter);
+      return this.voice(source, filter, when, duration, volume, priority, attack);
+    }
 
-  click(count = 1) {
-    if (!this.canPlay(() => this.click(count))) return;
-    const now = this.context.currentTime;
-    this.grain(now, 2400, 750, 0.065, 0.52, 'bandpass');
-    this.tone(now, 440, 178, 0.085, 0.25, 'triangle');
-    const waves = Math.min(6, Math.ceil(Math.sqrt(count)));
-    for (let i = 1; i < waves; i++) {
-      const pitch = 430 * 2 ** (i / 12);
-      this.tone(now + i * 0.055, pitch, pitch * 0.85, 0.074, 0.23, 'triangle');
+    // Crisp tempered-glass crack aligned with 0ms reveal + staggered shard drop clinks (120-360ms).
+    click(count = 1) {
+      const p = this.pack;
+      const jitter = 0.91 + this.rng() * 0.19; // subtle per-open pitch variation
+      const dropMin = p.dropCount[0], dropMax = p.dropCount[1];
+      const nDrops = dropMin + Math.floor(this.rng() * (dropMax - dropMin + 1));
+      const dropOffsets = [];
+      let cursor = 0.115 + this.rng() * 0.045;
+      for (let i = 0; i < nDrops; i++) {
+        dropOffsets.push(+(cursor * 1000).toFixed(1));
+        cursor += 0.045 + this.rng() * 0.068;
+      }
+      this.lastCueSummary = {
+        pack: this.packId,
+        event: count > 1 ? 'cascade' : 'open',
+        count,
+        pitchFactor: +jitter.toFixed(3),
+        dropOffsetsMs: dropOffsets,
+        activeVoices: this.sources.size,
+        peakVoices: this.peakVoices
+      };
+      if (!this.canPlay(() => this.click(count))) return;
+      const now = this.context.currentTime;
+      let added = 0;
+      // 1. 0ms sharp fracture transient (aligned to first visible glass crack)
+      if (this.grain(now, p.crackBand[0] * jitter, p.crackBand[1] * jitter, p.crackDur, 0.56, 'bandpass', 2.8, 2, 0.0015)) added++;
+      if (this.tone(now, p.bodyTone[0] * jitter, p.bodyTone[1] * jitter, 0.062, 0.24, 'triangle', 2, 0.002)) added++;
+      // 2. Non-harmonic tempered-glass modal shimmer
+      for (let m = 0; m < 2; m++) {
+        const f = p.glassModes[m] * jitter * (0.97 + this.rng() * 0.06);
+        if (this.tone(now + m * 0.004, f, f * 0.985, 0.048 + m * 0.014, 0.16 / (m + 1), 'sine', 2, 0.0015)) added++;
+      }
+      // 3. Staggered falling glass shard clinks (120–360ms window matching shard bounce/settle)
+      for (let i = 0; i < dropOffsets.length; i++) {
+        const dt = dropOffsets[i] / 1000;
+        const fDrop = (p.dropBand[0] + this.rng() * (p.dropBand[1] - p.dropBand[0])) * jitter;
+        const vol = (0.22 + this.rng() * 0.09) * (1 - i * 0.12);
+        if (this.tone(now + dt, fDrop, fDrop * 0.992, 0.044 + this.rng() * 0.028, vol, 'sine', 1, 0.0015)) added++;
+        if (i < 3 && this.grain(now + dt, fDrop * 0.95, fDrop * 0.58, 0.026, vol * 0.92, 'highpass', 1.8, 1, 0.0015)) added++;
+      }
+      // 4. Cascade progression tail (rate-limited so large cascades stay crisp & never clip)
+      if (count > 1) {
+        const waves = Math.min(6, Math.ceil(Math.sqrt(count)));
+        for (let i = 1; i < waves; i++) {
+          const dt = i * 0.058;
+          const note = p.cascadeBase * 2 ** ((i * p.cascadeStep) / 12) * (0.98 + this.rng() * 0.04);
+          if (this.tone(now + dt, note, note * 0.96, 0.088, 0.18, 'triangle', 2, 0.003)) added++;
+          if (this.grain(now + dt, p.crackBand[0] * 0.92, p.crackBand[1], 0.024, 0.22, 'bandpass', 3.0, 1, 0.002)) added++;
+        }
+      }
+      this.lastCueSummary.voicesAdded = added;
+      this.lastCueSummary.activeVoices = this.sources.size;
+      this.lastCueSummary.peakVoices = this.peakVoices;
+    }
+
+    // Distinct tactile cue for flag placement, question mark, and clear.
+    mark(kind = 'flag') {
+      const p = this.pack;
+      const jitter = 0.96 + this.rng() * 0.08;
+      this.lastCueSummary = {
+        pack: this.packId,
+        event: 'mark:' + (kind || 'clear'),
+        pitchFactor: +jitter.toFixed(3),
+        activeVoices: this.sources.size,
+        peakVoices: this.peakVoices
+      };
+      if (!this.canPlay(() => this.mark(kind))) return;
+      const now = this.context.currentTime;
+      if (kind === 'flag') {
+        this.tone(now, p.flagTone[0] * jitter, p.flagTone[0] * 1.02 * jitter, 0.055, 0.22, 'triangle', 2, 0.002);
+        this.tone(now + 0.032, p.flagTone[1] * jitter, p.flagTone[1] * 0.98 * jitter, 0.072, 0.20, 'sine', 2, 0.002);
+        this.grain(now, 3200, 1800, 0.018, 0.14, 'bandpass', 3.5, 1, 0.0015);
+      } else if (kind === 'question') {
+        this.tone(now, p.flagTone[0] * 0.78 * jitter, p.flagTone[0] * 1.06 * jitter, 0.075, 0.18, 'sine', 2, 0.003);
+      } else {
+        this.tone(now, p.flagTone[0] * 0.66 * jitter, p.flagTone[0] * 0.44 * jitter, 0.06, 0.16, 'triangle', 1, 0.003);
+      }
+      this.lastCueSummary.activeVoices = this.sources.size;
+      this.lastCueSummary.peakVoices = this.peakVoices;
+    }
+
+    // Heavy low-frequency sub-bass impact + resonant depth + shattering glass debris shower.
+    impact() {
+      const p = this.pack;
+      this.lastCueSummary = {
+        pack: this.packId,
+        event: 'impact',
+        activeVoices: this.sources.size,
+        peakVoices: this.peakVoices
+      };
+      if (!this.canPlay(() => this.impact())) return;
+      this.stop();
+      const now = this.context.currentTime;
+      // Deep sub-bass punch + mid-low chest thump + dark blast rumble
+      this.tone(now, p.impactSub[0], p.impactSub[1], 1.28, 0.78, 'sine', 3, 0.005);
+      this.tone(now, p.impactSub[0] * 1.5, p.impactSub[1] * 1.2, 0.92, 0.34, 'triangle', 3, 0.006);
+      this.tone(now + 0.035, p.impactMid[0], p.impactMid[1], 0.44, 0.32, 'sawtooth', 3, 0.004);
+      this.grain(now, p.impactNoise[0], p.impactNoise[1], 1.08, 0.64, 'lowpass', 1.2, 3, 0.003);
+      // Heavy shattering glass rain across 75–620ms
+      for (let i = 0; i < p.impactRain; i++) {
+        const dt = 0.075 + i * 0.056 + this.rng() * 0.032;
+        const f = p.dropBand[0] * 0.75 + this.rng() * (p.dropBand[1] - p.dropBand[0] * 0.6);
+        const vol = (0.16 + this.rng() * 0.08) * (1 - i / (p.impactRain + 2));
+        this.tone(now + dt, f, f * 0.97, 0.055 + this.rng() * 0.035, vol, 'sine', 2, 0.002);
+        if (i % 2 === 0) this.grain(now + dt, f, f * 0.55, 0.035, vol * 0.85, 'bandpass', 2.4, 1, 0.002);
+      }
+      this.lastCueSummary.activeVoices = this.sources.size;
+      this.lastCueSummary.peakVoices = this.peakVoices;
+    }
+
+    win() {
+      const p = this.pack;
+      this.lastCueSummary = { pack: this.packId, event: 'win', activeVoices: this.sources.size, peakVoices: this.peakVoices };
+      if (!this.canPlay(() => this.win())) return;
+      const now = this.context.currentTime;
+      [392, 494, 587, 784].forEach((note, i) => {
+        this.tone(now + i * 0.115, note, note, 0.26, 0.36, 'triangle', 2, 0.004);
+        this.tone(now + i * 0.115 + 0.012, note * 2, note * 2, 0.16, 0.12, 'sine', 1, 0.003);
+      });
+    }
+
+    stop() {
+      this.pending = null;
+      for (const source of [...this.sources]) {
+        try { source.stop(); } catch { /* Source already ended. */ }
+        this.sources.delete(source);
+        this.voiceMeta.delete(source);
+      }
+    }
+
+    diagnostics() {
+      return {
+        supported: this.supported,
+        enabled: this.enabled,
+        state: this.context?.state || 'uninitialized',
+        pack: this.packId,
+        packName: this.pack.name,
+        fxSeed: this.fxSeed,
+        activeVoices: this.sources.size,
+        peakVoices: this.peakVoices,
+        maxVoices: MAX_VOICES,
+        lastCueSummary: this.lastCueSummary
+      };
     }
   }
 
-  impact() {
-    if (!this.canPlay(() => this.impact())) return;
-    this.stop();
-    const now = this.context.currentTime;
-    this.grain(now, 4800, 140, 1.12, 0.72, 'lowpass');
-    this.tone(now, 160, 39, 1.28, 0.84);
-    this.tone(now + 0.045, 240, 79, 0.39, 0.31, 'triangle');
-  }
-
-  win() {
-    if (!this.canPlay(() => this.win())) return;
-    const now = this.context.currentTime;
-    [392, 494, 587, 784].forEach((note, i) =>
-      this.tone(now + i * 0.115, note, note, 0.24, 0.42));
-  }
-
-  stop() {
-    this.pending = null;
-    for (const source of this.sources) {
-      try { source.stop(); } catch { /* Source already ended. */ }
-    }
-  }
-}
+  MineSound.PACKS = PACKS;
+  window.MineSound = MineSound;
+})();
