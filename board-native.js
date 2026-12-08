@@ -13,9 +13,9 @@
   const latitudeAt = y => Math.atan(Math.sinh(y))/radians;
   const clamp = (n,min,max) => Math.min(max,Math.max(min,n));
   const smooth = t => t*t*(3-2*t);
-  const numberColors = ['','#275bd4','#197c55','#cf443c','#6747a1','#963c30','#187d84','#28474c','#646b70'];
+  const numberColors = ['','#1d5ae0','#167f54','#d43d35','#5e3fa3','#99372a','#148188','#26444a','#5e686d'];
   const segmentDigits = ['','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg'];
-  const skew = .06;
+  const skew = .05;
   const strokes = {
     a:[-.24,.43,.24,.43], b:[.28,.37,.28,.06], c:[.28,-.06,.28,-.37],
     d:[.24,-.43,-.24,-.43], e:[-.28,-.37,-.28,-.06], f:[-.28,.06,-.28,.37], g:[-.22,0,.22,0]
@@ -44,15 +44,18 @@
       const p=[];
       for(let i=0;i<16;i++){const a=i*Math.PI/8,r=i%2?.20:.42;p.push([Math.cos(a)*r,Math.sin(a)*r]);}
       shapes=[polygon(T,p)];
+    } else if(value===1) {
+      // Classic bold numeral '1' with crisp top flag and wide architectural base.
+      const pts=[
+        [-.25,-.45],[.27,-.45],[.27,-.29],[.11,-.29],[.11,.46],[-.04,.46],
+        [-.25,.26],[-.15,.15],[-.07,.23],[-.07,-.29],[-.25,-.29]
+      ].map(([px,py])=>[px+skew*py,py]);
+      shapes=[polygon(T,pts)];
     } else {
-      shapes=[...segmentDigits[value]].map(id=>{
-        const s=strokes[id].slice();
-        if(value===1){s[0]-=.23;s[2]-=.23;}
-        return stroke(T,s,.071);
-      });
+      shapes=[...segmentDigits[value]].map(id=>stroke(T,strokes[id],.078));
     }
-    return new T.ExtrudeGeometry(shapes,{depth:.062,bevelEnabled:true,bevelThickness:.013,
-      bevelSize:.012,bevelSegments:1,curveSegments:2});
+    return new T.ExtrudeGeometry(shapes,{depth:.082,bevelEnabled:true,bevelThickness:.018,
+      bevelSize:.015,bevelSegments:2,curveSegments:2});
   }
 
   class MineNativeBoard {
@@ -190,22 +193,22 @@
         return {x:(this.xEdges[x]+this.xEdges[x+1])/2,y:(this.yEdges[y]+this.yEdges[y+1])/2};
       });
       const basic=v=>this.material('MeshBasicMaterial',v);
-      const glassFace=['#439f90','#3b9388','#55a99a','#469e8e'];
+      const glassFace=['#3d9c8e','#358d82','#52aa9c','#439a8c'];
       const inner=.972, halfW=this.cellW*.5*inner,halfH=this.cellH*.5*inner;
       const corners=[[halfW,-halfH],[-halfW,-halfH],[-halfW,halfH],[halfW,halfH]];
-      const seam=this.unit*.004;
+      const seam=this.unit*.0045;
       this.leaves=corners.map((corner,i)=>{
         const next=corners[(i+1)%4];
         const c=[(corner[0]+next[0])*.5,(corner[1]+next[1])*.5];
-        const center=[c[0]*.035,c[1]*.035];
-        const a=[corner[0]*.977+next[0]*.023,corner[1]*.977+next[1]*.023];
-        const d=[next[0]*.977+corner[0]*.023,next[1]*.977+corner[1]*.023];
+        const center=[c[0]*.04,c[1]*.04];
+        const a=[corner[0]*.974+next[0]*.026,corner[1]*.974+next[1]*.026];
+        const d=[next[0]*.974+corner[0]*.026,next[1]*.974+corner[1]*.026];
         const geo=this.geometry(new T.ExtrudeGeometry(polygon(T,[center,a,d]),{
-          depth:this.thick*.64,bevelEnabled:true,bevelThickness:this.thick*.18,
-          bevelSize:seam*.62,bevelSegments:1,curveSegments:1}));
-        const cap=basic({color:glassFace[i],transparent:true,opacity:.25,depthWrite:false,
+          depth:this.thick*.78,bevelEnabled:true,bevelThickness:this.thick*.22,
+          bevelSize:seam*.95,bevelSegments:1,curveSegments:1}));
+        const cap=basic({color:glassFace[i],transparent:true,opacity:.26,depthWrite:false,
           side:T.DoubleSide,forceSinglePass:true});
-        const edge=basic({color:'#a2d8c9',transparent:true,opacity:.38,depthWrite:false,side:T.DoubleSide,forceSinglePass:true});
+        const edge=basic({color:'#bcf2e3',transparent:true,opacity:.52,depthWrite:false,side:T.DoubleSide,forceSinglePass:true});
         return {mesh:this.batch('glass-leaf-'+i,geo,[cap,edge],n,5),c,dir:[Math.sign(c[0]),Math.sign(c[1])]};
       });
       const cube=this.geometry(new T.BoxGeometry(1,1,1));
@@ -233,10 +236,10 @@
           border:this.batch('glyph-outline-'+value,geo,border,n,2)
         };
       }
-      this.flagPole=this.batch('flag-poles',cube,basic({color:'#e4d7ae'}),n,5);
-      const flagGeo=this.geometry(new T.ExtrudeGeometry(polygon(T,[[0,0],[.59,-.18],[0,-.37]]),
-        {depth:.028,bevelEnabled:false}));
-      this.pennants=this.batch('flag-pennants',flagGeo,basic({color:'#fd7755',side:T.DoubleSide}),n,5);
+      this.flagPole=this.batch('flag-poles',cube,basic({color:'#f2e6c4'}),n,5);
+      const flagGeo=this.geometry(new T.ExtrudeGeometry(polygon(T,[[0,0],[.68,-.20],[0,-.42]]),
+        {depth:.045,bevelEnabled:false}));
+      this.pennants=this.batch('flag-pennants',flagGeo,basic({color:'#f05136',side:T.DoubleSide}),n,5);
       this.borders();
       this.makeImpact();
       this.dynamic=[...this.leaves.map(l=>l.mesh),this.floorBatch,this.outline,
@@ -361,17 +364,17 @@
       }
     }
     label(value,c,z,progress=1) {
-      const item=this.labels[value], k=this.unit*.61*(.76+.24*progress);
-      const thick=clamp(this.unit*.019,1.0,2.5)/.062;
+      const item=this.labels[value], k=this.unit*.64*(.76+.24*progress);
+      const thick=clamp(this.unit*.022,1.2,2.8)/.082;
       const yaw=typeof value==='number'?0:Math.PI;
-      this.place(item.border,c.x,c.y,z-.34,k*1.12,k*1.075,thick,yaw);
-      this.place(item.body,c.x,c.y,z+.22,k,k,thick,yaw);
+      this.place(item.border,c.x,c.y,z-.38,k*1.15,k*1.10,thick,yaw);
+      this.place(item.body,c.x,c.y,z+.28,k,k,thick,yaw);
     }
     markers(c) {
-      const k=this.unit*.56;
-      this.place(this.flagPole,c.x,c.y,.65+k*.36,k*.042,k*.042,k*.75);
+      const k=this.unit*.64;
+      this.place(this.flagPole,c.x,c.y,.65+k*.38,k*.052,k*.052,k*.80);
       // Two-sided folded pennant on a vertical staff, readable from oblique and top views.
-      this.place(this.pennants,c.x,c.y,1+k*.72,k,k,k,0,Math.PI*.31,0);
+      this.place(this.pennants,c.x,c.y,1+k*.76,k,k,k,0,Math.PI*.31,0);
     }
     drawBoard(now) {
       for(const m of this.dynamic)m.count=0;
@@ -384,13 +387,17 @@
         const exposedMine=this.board.status==='lost' && cell.mine;
         if(!cell.open && !exposedMine || start!==undefined && f<1) {
           const phase=start===undefined?0:progress;
-          const scale=1-.994*phase;
-          const lift=Math.sin(Math.PI*phase)*this.unit*.096;
+          // Keep glass leaves bold and clearly separated through mid-split (185-225ms)
+          // while clearing the centered numeral cleanly before tapering out.
+          const tail=clamp((phase-.68)/.32,0,1);
+          const scale=1-.36*phase-.63*smooth(tail);
+          const slide=phase*1.18;
+          const lift=Math.sin(Math.PI*Math.min(1,phase*1.06))*this.unit*.115;
           for(const leaf of this.leaves){
             const [dx,dy]=leaf.dir;
-            const roll=Math.sin(Math.PI*phase)*.42;
-            this.place(leaf.mesh,c.x+leaf.c[0]*phase*.98,c.y+leaf.c[1]*phase*.98,
-              -this.thick*.82+lift-this.thick*phase,scale,scale,1-phase*.92,0,dy*roll,-dx*roll);
+            const roll=Math.sin(Math.PI*phase)*.56;
+            this.place(leaf.mesh,c.x+leaf.c[0]*slide,c.y+leaf.c[1]*slide,
+              -this.thick*.82+lift-this.thick*.45*tail,scale,scale,1-.18*phase-.76*smooth(tail),0,dy*roll,-dx*roll);
           }
         }
         if(cell.open || exposedMine){

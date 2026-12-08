@@ -116,10 +116,12 @@ class Mesh:
                 faces.append((a+j,a+k,a+k+n,a+j+n))
         self.shape(pts,faces,color)
 
-    def finish(self,name,parent=None,location=(0,0,0)):
+    def finish(self,name,parent=None,location=(0,0,0),smooth=False):
         data=bpy.data.meshes.new(name)
         data.from_pydata(self.vertices,[],self.faces)
         data.update()
+        if smooth and data.polygons:
+            data.polygons.foreach_set("use_smooth", [True]*len(data.polygons))
         col=data.color_attributes.new(name="Color",type="BYTE_COLOR",domain="POINT")
         # color_srgb accepts the palette's display-referred RGB values.
         for item,shade in zip(col.data,self.colors):
@@ -196,6 +198,8 @@ road["control_centers_x_m"]=[j[0] for j in JUNCTIONS]
 city=Mesh()
 theatre=Mesh()
 theatre_glass=Mesh()
+theatre_mullion=Mesh()
+theatre_glow=Mesh()
 footprints=json.loads((ROOT/"footprints.json").read_text(encoding="utf-8"))
 for item in footprints:
     ring=item["ring"]
@@ -208,14 +212,19 @@ for item in footprints:
     if len(ring)<3:continue
     color=rng.choice(("c9c3b7","c7c2b6","c8c8c1","a7b5b1","acb9b7","c8bca9"))
     if item["id"]=="222636759":
-        # Keep the mapped plan and author a simplified curve-wall silhouette.
-        inner=[(x-6 if x>-190 else x,y) for x,y in ring]
-        theatre.hull([[(x,y,.08) for x,y in inner],[(x,y,13.10) for x,y in inner]],"d7d3c1")
-        roof=[(x,y,13.12) for x,y in ring]
-        theatre.hull([roof,[(x,y,14.05) for x,y,_ in roof]],"e7e2d6")
+        # Keep the exact mapped OSM footprint and author a sculpted catenoid curve-wall silhouette.
+        # Stepped plaza plinth under the theatre so front and oblique angles sit cleanly on grade.
+        plinth=[(x+(.8 if x>-190 else -.8), y+(.8 if y>-30 else -.8)) for x,y in ring]
+        theatre.hull([[(x,y,.02) for x,y in plinth],[(x,y,.42) for x,y in plinth]],"c9c4b6")
+        inner=[(x-5.6 if x>-190 else x,y) for x,y in ring]
+        theatre.hull([[(x,y,.36) for x,y in inner],[(x,y,13.15) for x,y in inner]],"dfd9cb")
+        # Smooth white upper cornice & rooftop sky-garden terrace with rounded skylight pods.
+        roof=[(x,y,13.15) for x,y in ring]
+        theatre.hull([roof,[(x,y,14.08) for x,y,_ in roof]],"f2ede3")
+        theatre.hull([[(x,y,14.08) for x,y in ring],[(x+(.0 if x<-215 else -.5),y,14.28) for x,y in ring]],"f7f4ec")
         for y in (-74,-41,-8,15):
-            theatre.box(-206,y,14.06,22,13.5,.48,"888671")
-            theatre.box(-206,y,14.54,20.7,12.2,.12,"718257")
+            theatre.ellipsoid(-204,y,14.22,10.5,6.4,.62,"ece6d9",5,14)
+            theatre.ellipsoid(-204,y,14.52,8.4,4.8,.32,"6f8961",4,12)
         continue
     city.hull([[(x,y,0) for x,y in ring],[(x,y,h) for x,y in ring]],color)
     cx=sum(p[0] for p in ring)/len(ring); cy=sum(p[1] for p in ring)/len(ring)
@@ -232,70 +241,190 @@ for item in footprints:
                        rng.choice(("788e93","8da0a0","6e8387","919f9c")))
 city.finish("OSM_building_footprints_and_facade_bands")
 
-# The ground-floor openings have depth and a changing radius. This uses an
-# original, deliberately compressed elevation under the transparent board.
-for center_y,bay_width,aperture,height in [
-    (-72.7,39.6,14.8,5.85),(-35.2,35.4,13.4,5.65),(-5.0,25.0,9.5,5.45),(13.3,11.4,3.9,5.30),
-]:
-    def frontage_point(y,z,inset):
-        return (-162.55+(y+93.22)*.0247-inset,y,z)
-
-    profiles=[[],[],[],[]]
-    center_z=6.55
-    samples=48
+# National Taichung Theater sculpted catenoid "sound cave" openings:
+# 7-ring smooth trumpet transitions with bright cream outer rim, deep curved wall shading,
+# dark reflective glazing recessed 4.7 m inside, warm lobby glow bands, and fine mullions.
+def add_sound_cave(cx, cy, bay_w, aperture, height, normal_axis="east", slope_k=0.0247):
+    center_z = 6.72
+    samples = 64
+    # (inset_m, radial_scale, z_scale, color_hex)
+    rings_spec = [
+        (0.00, 1.00, 1.00, "f8f5ed"),  # crisp bright sunlit outer plane
+        (0.24, 0.985, 0.99, "faf7f0"), # bright chamfered curved rim highlight
+        (0.75, 0.92, 0.97, "ece6da"),  # upper-outer trumpet curve
+        (1.65, 0.84, 0.94, "d5cfc1"),  # mid-curve sunlit/shaded transition
+        (2.75, 0.78, 0.91, "b4afa3"),  # deep throat shadow
+        (3.85, 0.75, 0.89, "87877e"),  # inner cave wall
+        (4.65, 0.74, 0.88, "626765"),  # glazing reveal shadow
+    ]
+    profiles = [[] for _ in range(len(rings_spec) + 1)]
     for j in range(samples):
-        theta=TAU*j/samples
-        c,s=math.cos(theta),math.sin(theta)
-        radius=min((bay_width/2)/max(.0001,abs(c)),6.57/max(.0001,abs(s)))
-        y,z=center_y+c*radius,center_z+s*radius
-        profiles[0].append(frontage_point(y,z,0))
-        # Vertical slices narrow above the lower opening, then flare toward the roof.
-        throat=1-.28*math.exp(-((s-.27)/.28)**2)+.075*math.sin(theta*3+.8)
-        hy,hz=center_y+aperture*c*throat,center_z+height*s
-        profiles[1].append(frontage_point(hy,hz,.10))
-        profiles[2].append(frontage_point((hy-center_y)*.84+center_y,(hz-center_z)*.94+center_z,3.0))
-        profiles[3].append(frontage_point((hy-center_y)*.84+center_y,(hz-center_z)*.94+center_z,3.13))
+        theta = TAU * j / samples
+        c, s = math.cos(theta), math.sin(theta)
+        # Outer rectangular bay frame
+        rad_rect = min((bay_w / 2) / max(.0001, abs(c)), 6.42 / max(.0001, abs(s)))
+        oy, oz = c * rad_rect, center_z + s * rad_rect
+        # Organic hourglass sound-cave contour
+        throat = 1 - .30 * math.exp(-((s - .22) / .29) ** 2) + .065 * math.sin(theta * 3 + .7)
+        ay, az = aperture * c * throat, height * s
+        if normal_axis == "east":
+            def pt(u_off, z_val, inset):
+                wy = cy + u_off
+                return (-162.55 + (wy + 93.22) * slope_k - inset, wy, z_val)
+        elif normal_axis == "north":
+            def pt(u_off, z_val, inset):
+                return (cx + u_off, cy - inset, z_val)
+        else:  # south
+            def pt(u_off, z_val, inset):
+                return (cx + u_off, cy + inset, z_val)
+        profiles[0].append(pt(oy, oz, 0.0))
+        for ri, (inset, rs, zs, _) in enumerate(rings_spec, start=1):
+            # Smoothly blend from outer aperture rim into the catenoid throat
+            profiles[ri].append(pt(ay * rs, center_z + az * zs, inset))
 
-    for a,b,shade in zip(profiles,profiles[1:],("eee8d8","b9b4a7","8d8c80")):
-        theatre.shape(a+b,[(j,(j+1)%samples,(j+1)%samples+samples,j+samples)
-                           for j in range(samples)],shade)
-    inner=profiles[-1]
-    theatre_glass.shape(inner,[tuple(range(samples))],"546c66")
-    # Glazed mullions terminate before the narrower part of the aperture.
-    for j in range(-3,4):
-        y=center_y+j*aperture*.15
-        x=frontage_point(y,0,3.04)[0]
-        bottom=center_z-height*.72+abs(j)*.28
-        top=center_z+height*.73-abs(j)*.55
-        theatre_glass.box(x,y,bottom,.14,.10,max(.1,top-bottom),"baa984")
-    for dz in (-2.64,-.25,2.07):
-        x=frontage_point(center_y,0,3.01)[0]
-        theatre_glass.box(x,center_y,center_z+dz,.14,aperture*.98,.09,"ae9e7e")
-landmark=theatre.finish("National_Taichung_Theatre_curved_silhouette")
-plaster=solid.copy()
-plaster.name="Pale theatre walls and reflected plaza light"
-shader=plaster.node_tree.nodes.get("Principled BSDF")
-shade=next(node for node in plaster.node_tree.nodes if node.type=="VERTEX_COLOR")
-plaster.node_tree.links.new(shade.outputs["Color"],shader.inputs["Emission Color"])
-shader.inputs["Emission Strength"].default_value=.17
-landmark.data.materials[0]=plaster
-theatre_glass.finish("National_Taichung_Theatre_recessed_glazing")
+    # Connect outer bay frame to bright rim, then connect each curved trumpet ring
+    ring_colors = ["f5f1e7"] + [spec[3] for spec in rings_spec]
+    for idx in range(len(profiles) - 1):
+        a, b = profiles[idx], profiles[idx + 1]
+        shade = ring_colors[idx]
+        theatre.shape(a + b, [(j, (j + 1) % samples, (j + 1) % samples + samples, j + samples)
+                              for j in range(samples)], shade)
+
+    # Recessed dark reflective glass curtain wall (curved slightly concave for oblique sheen)
+    inner = profiles[-1]
+    if normal_axis == "east":
+        hub = (-162.55 + (cy + 93.22) * slope_k - 4.95, cy, center_z)
+    elif normal_axis == "north":
+        hub = (cx, cy - 4.95, center_z)
+    else:
+        hub = (cx, cy + 4.95, center_z)
+    # Build triangulated fan with vertical sky-to-lobby color gradient
+    g_verts = [hub] + inner
+    g_faces = [(0, 1 + j, 1 + (j + 1) % samples) for j in range(samples)]
+    start = len(theatre_glass.vertices)
+    theatre_glass.vertices.extend(g_verts)
+    theatre_glass.faces.extend([tuple(start + i for i in f) for f in g_faces])
+    theatre_glass.colors.append(rgb("203540"))
+    for vx, vy, vz in inner:
+        t_sky = max(0.0, min(1.0, (vz - (center_z - height)) / (2 * height)))
+        if t_sky > 0.58:
+            theatre_glass.colors.append(rgb("385a6b"))  # sky reflection band
+        elif t_sky > 0.25:
+            theatre_glass.colors.append(rgb("243c48"))  # deep reflective blue-slate
+        else:
+            theatre_glass.colors.append(rgb("3c3a32"))  # warm dark lobby interior reflection
+
+    # Subtle warm interior lobby ambiance deep behind the lower glazing (soft, non-glaring)
+    if normal_axis == "east":
+        gx = -162.55 + (cy + 93.22) * slope_k - 4.78
+        theatre_glow.box(gx, cy, center_z - height * 0.56, .06, aperture * 0.92, 2.45, "6c593e")
+    elif normal_axis == "north":
+        theatre_glow.box(cx, cy - 4.78, center_z - height * 0.56, aperture * 0.92, .06, 2.45, "6c593e")
+    else:
+        theatre_glow.box(cx, cy + 4.78, center_z - height * 0.56, aperture * 0.92, .06, 2.45, "6c593e")
+
+    # Fine architectural mullions across the recessed glass aperture
+    for j in range(-4, 5):
+        u_off = j * aperture * .145
+        bottom = center_z - height * .76 + abs(j) * .20
+        top = center_z + height * .76 - abs(j) * .35
+        mh = max(.2, top - bottom)
+        if normal_axis == "east":
+            wy = cy + u_off
+            mx = -162.55 + (wy + 93.22) * slope_k - 4.48
+            theatre_mullion.box(mx, wy, bottom, .14, .09, mh, "c5b694")
+        elif normal_axis == "north":
+            theatre_mullion.box(cx + u_off, cy - 4.48, bottom, .09, .14, mh, "c5b694")
+        else:
+            theatre_mullion.box(cx + u_off, cy + 4.48, bottom, .09, .14, mh, "c5b694")
+    for dz in (-2.75, -0.55, 1.65, 3.45):
+        span = aperture * (1.28 if abs(dz) < 1.8 else 0.96)
+        if normal_axis == "east":
+            mx = -162.55 + (cy + 93.22) * slope_k - 4.44
+            theatre_mullion.box(mx, cy, center_z + dz, .15, span, .09, "b9aa89")
+        elif normal_axis == "north":
+            theatre_mullion.box(cx, cy - 4.44, center_z + dz, span, .15, .09, "b9aa89")
+        else:
+            theatre_mullion.box(cx, cy + 4.44, center_z + dz, span, .15, .09, "b9aa89")
+
+# Main east plaza facade (4 iconic sound caves)
+for center_y, bay_width, aperture, height in [
+    (-72.7, 39.6, 15.2, 5.90),
+    (-35.2, 35.4, 13.8, 5.75),
+    (-5.0,  25.0,  9.8, 5.50),
+    (13.3,  11.4,  4.2, 5.30),
+]:
+    add_sound_cave(-162.55, center_y, bay_width, aperture, height, "east")
+
+# Side wing sound caves positioned cleanly along the enclosed north/south facades
+# without opening corner gaps on the OSM hull.
+for cx_s, cy_s, ax in ((-184.0, 29.10, "north"), (-212.0, 29.55, "north"), (-184.0, -92.45, "south"), (-212.0, -91.95, "south")):
+    # Shallow sealed trumpet alcove mounted flush on side wall
+    c_z = 6.72
+    s_n = 48
+    profs = [[], [], []]
+    for j in range(s_n):
+        th = TAU * j / s_n
+        cc, ss = math.cos(th), math.sin(th)
+        throat = 1 - .28 * math.exp(-((ss - .22) / .29) ** 2)
+        u_o, z_o = 11.2 * cc * throat, c_z + 5.2 * ss
+        d_sign = 1.0 if ax == "north" else -1.0
+        profs[0].append((cx_s + u_o * 1.16, cy_s + d_sign * .06, c_z + (z_o - c_z) * 1.12))
+        profs[1].append((cx_s + u_o, cy_s + d_sign * .28, z_o))
+        profs[2].append((cx_s + u_o * .88, cy_s - d_sign * .08, c_z + (z_o - c_z) * .92))
+    for a, b, sh in ((profs[0], profs[1], "f6f2e9"), (profs[1], profs[2], "c5bfb2")):
+        theatre.shape(a + b, [(j, (j + 1) % s_n, (j + 1) % s_n + s_n, j + s_n) for j in range(s_n)], sh)
+    theatre_glass.shape(profs[2], [tuple(range(s_n))], "243c48")
+
+landmark = theatre.finish("National_Taichung_Theatre_curved_silhouette", smooth=True)
+plaster = solid.copy()
+plaster.name = "Pale theatre walls and reflected plaza light"
+shader = plaster.node_tree.nodes.get("Principled BSDF")
+shade = next(node for node in plaster.node_tree.nodes if node.type == "VERTEX_COLOR")
+plaster.node_tree.links.new(shade.outputs["Color"], shader.inputs["Base Color"])
+plaster.node_tree.links.new(shade.outputs["Color"], shader.inputs["Emission Color"])
+shader.inputs["Emission Strength"].default_value = .22
+shader.inputs["Roughness"].default_value = .62
+landmark.data.materials[0] = plaster
+
+tglass_obj = theatre_glass.finish("National_Taichung_Theatre_recessed_glazing", smooth=True)
+tglass_mat = solid.copy()
+tglass_mat.name = "Theatre dark reflective glazing"
+tg_bsdf = tglass_mat.node_tree.nodes.get("Principled BSDF")
+tg_bsdf.inputs["Roughness"].default_value = .12
+tg_bsdf.inputs["Metallic"].default_value = .32
+tg_bsdf.inputs["Specular IOR Level"].default_value = .88
+tglass_obj.data.materials[0] = tglass_mat
+
+theatre_mullion.finish("National_Taichung_Theatre_mullions")
+tglow_obj = theatre_glow.finish("National_Taichung_Theatre_lobby_glow")
+tglow_mat = solid.copy()
+tglow_mat.name = "Theatre warm interior glow"
+tgl_bsdf = tglow_mat.node_tree.nodes.get("Principled BSDF")
+tgl_vc = next(node for node in tglow_mat.node_tree.nodes if node.type == "VERTEX_COLOR")
+tglow_mat.node_tree.links.new(tgl_vc.outputs["Color"], tgl_bsdf.inputs["Emission Color"])
+tgl_bsdf.inputs["Emission Strength"].default_value = .16
+tglow_obj.data.materials[0] = tglow_mat
 
 
 front = Mesh()
+arcade_lights = Mesh()
 shop_glass = []
 upper_glass = []
 frontage_rings = []
 # Small profile details are batched into one vertex-painted mesh. The changing
 # setback, roofline, arcade depth and bay widths do the work at street distance.
-def arch(x, y, width, spring, color):
+def arch(x, y, width, spring, color, depth=0.78, accent="cfc4ab"):
     r=width/2
-    for i in range(12):
-        a=math.pi*i/12; b=math.pi*(i+1)/12
+    for i in range(14):
+        a=math.pi*i/14; b=math.pi*(i+1)/14
         ring=[(x+(r+t)*math.cos(angle), y, spring+(r+t)*math.sin(angle))
-              for t,angle in ((0,a),(.25,a),(.25,b),(0,b))]
-        front.shape(ring+[(vx,y+.48,vz) for vx,_,vz in ring],
+              for t,angle in ((0,a),(.30,a),(.30,b),(0,b))]
+        front.shape(ring+[(vx,y+depth,vz) for vx,_,vz in ring],
                     [(0,1,2,3),(7,6,5,4),(0,4,5,1),(1,5,6,2),(2,6,7,3),(3,7,4,0)],color)
+    # Sculpted keystone & moulded outer archivolt highlight at crown
+    front.box(x,y-.05,spring+r+.04,.34,.22,.40,accent)
+    front.box(x,y+depth*.5,spring+r+.32,width+.56,depth+.06,.22,accent)
 
 def window(x,y,z,w,h,trim,glass,balcony=False):
     front.box(x,y-.065,z-.12,w+.24,.23,h+.24,trim)
@@ -331,15 +460,17 @@ def planter(x,y,z,w,depth=1.0):
         front.ellipsoid(x+w*(f-.5),y,z+.57,w/n*.55,depth*.48,.32,
                         ("57674b","667954","768260")[i%3],3,7)
 
-def glass_pane(x,y,z,w,h,tile):
+def glass_pane(x,y,z,w,h,tile,frame="525d58",lintel="8f998c",recess=0.34):
     # Crop a single design from the four-column original shopfront photograph.
-    # A 1.1–1.5 m portal keeps the photographed view close to its native aspect.
+    # A 1.1–1.5 m portal keeps the photographed view close to its native aspect,
+    # recessed inside a true 3D jamb & transom reveal for crisp lateral parallax.
     u=.25*tile
     shop_glass.append(([(x-w/2,y,z),(x+w/2,y,z),(x+w/2,y,z+h),(x-w/2,y,z+h)],
                        [(u+.002,.012),(u+.248,.012),(u+.248,.98),(u+.002,.98)]))
-    front.box(x-w/2-.045,y-.025,z-.04,.085,.13,h+.08,"65716a")
-    front.box(x+w/2+.045,y-.025,z-.04,.085,.13,h+.08,"65716a")
-    front.box(x,y-.025,z+h,w+.17,.13,.085,"8f998c")
+    front.box(x-w/2-.055,y-recess*.45,z-.06,.11,recess,h+.14,frame)
+    front.box(x+w/2+.055,y-recess*.45,z-.06,.11,recess,h+.14,frame)
+    front.box(x,y-recess*.45,z+h,w+.22,recess,.11,lintel)
+    front.box(x,y-recess*.42,z-.14,w+.22,recess,.14,"6e695c")
 
 def upper_pane(x,y,z,w,h,tile):
     u=tile/4
@@ -371,9 +502,30 @@ signs=[("林間書房","PARK BOOKS"),("茶與日常","TEA ROOM"),("穀日麵包"
 for k,(x,w,y,h,style,wall,trim,tile) in enumerate(FRONTAGES):
     left=x-w/2;right=x+w/2;depth=9.3 if k<4 else 10
     frontage_rings.append([[left,y-2.2],[right,y-2.2],[right,y+depth],[left,y+depth]])
-    # Roof parapets are vertical with a real recessed roof and both front and
-    # side returns so they remain legible while descending from the board.
-    front.box(x,y+depth/2,.16,w,depth,h-.60,wall)
+    # Primary three adjacent hero storefronts (k=1 terrace, k=2 stone_arcade, k=3 tea_house)
+    # open a true 2.65–2.75 m walkable recessed 1F arcade loggia (aligned with TC-C3 & procedural-tw-v4)
+    # so lateral camera motion reveals unmistakable 3D parallax across piers, mullions, and recessed doors.
+    deep_arcade = k in (1, 2, 3)
+    arcade_recess = 1.35 if deep_arcade else 0.0
+    arcade_ceiling_z = 3.58 if k == 2 else 3.36
+    if deep_arcade:
+        # 1F recessed interior shell behind true open loggia
+        front.box(x, y+arcade_recess+(depth-arcade_recess)/2, .16, w, depth-arcade_recess, arcade_ceiling_z-.16, wall)
+        # 2F+ upper mass overhanging flush to street wall line y
+        front.box(x, y+depth/2, arcade_ceiling_z, w, depth, h-.60-arcade_ceiling_z+.16, wall)
+        # Loggia paving, shadowed coffered ceiling soffit, and side party walls
+        front.box(x, y-.12, .165, w-.08, 2.95, .04, "b2a996")
+        front.box(x, y-.12, arcade_ceiling_z-.14, w-.12, 2.95, .14, "6d6558" if k == 2 else "5a493c")
+        for sx in (left+.16, right-.16):
+            front.box(sx, y-.05, .18, .30, 2.75, arcade_ceiling_z-.22, "a89c86" if k != 3 else "6c5647")
+        # Recessed warm ceiling downlights inside the shadowed loggia
+        n_lights = max(3, round(w / 4.2))
+        for li in range(n_lights):
+            lx = left + (li + .5) * w / n_lights
+            arcade_lights.box(lx, y-.12, arcade_ceiling_z-.19, .58, .58, .05, "ffe3aa")
+            front.box(lx, y-.12, arcade_ceiling_z-.16, .74, .74, .035, "4a443b")
+    else:
+        front.box(x,y+depth/2,.16,w,depth,h-.60,wall)
     front.box(x,y+depth/2,h-.42,w-.32,depth-.32,.18,"867f70")
     for sy in (y+.12,y+depth-.12):
         front.box(x,sy,h-.43,w,.25,.48,trim)
@@ -392,25 +544,41 @@ for k,(x,w,y,h,style,wall,trim,tile) in enumerate(FRONTAGES):
         for rib in (-.23,-.09,.09,.23):
             front.box(cx+rib,y+depth*.70,h+.435,.034,.59,.024,"a6a99b")
     front.pole((right-.21,y-.17,.25),(right-.21,y-.17,h-.45),.08,trim,sides=8)
-    # Recessed storefronts fill individual bays. Modelled shelves, canopies,
-    # lintels and metal frames cast readable shadows around the image details.
+    # Recessed storefronts fill individual bays with genuine 3D door/window reveals.
     bays=max(3,round(w/3.6));spacing=(w-.65)/bays
+    shop_y = y + arcade_recess - .06 if deep_arcade else y - .09
+    frame_col = "4c3b31" if k == 3 else ("595449" if k == 2 else "525d58")
     for b in range(bays):
         bx=x+(b-(bays-1)/2)*spacing
-        glass_pane(bx-.64,y-.09,.31,1.15,2.36,tile)
-        glass_pane(bx+.64,y-.09,.31,1.15,2.36,(tile+(b==bays-1))%4)
+        # Alternate slightly deeper door portal on middle bay for extra 3D depth
+        door_extra = .22 if (deep_arcade and b == bays // 2) else 0.0
+        glass_pane(bx-.64,shop_y+door_extra,.31,1.18,2.44,tile,frame=frame_col,recess=.38 if deep_arcade else .20)
+        glass_pane(bx+.64,shop_y+door_extra,.31,1.18,2.44,(tile+(b==bays-1))%4,frame=frame_col,recess=.38 if deep_arcade else .20)
+        if deep_arcade:
+            # Warm shopfront interior glow accent bar above recessed transom
+            arcade_lights.box(bx,shop_y-.05,2.78,2.2,.08,.07,"ffdea0")
     arcade=style in ("brick_arcade","stone_arcade")
     if arcade:
-        n=max(3,round(w/3.75));pitch=w/n; soffit=2.18
+        n=max(3,round(w/3.75));pitch=w/n; soffit=2.24
+        pier_y = y - 1.50
         for b in range(n):
             cx=left+(b+.5)*pitch
-            arch(cx,y-1.72,pitch-.55,soffit,trim)
+            arch(cx,pier_y-.36,pitch-.52,soffit,trim,depth=.78 if k==2 else .52)
         for i in range(n+1):
             cx=left+i*pitch
-            front.box(cx,y-1.45,.16,.48,.65,2.14,wall)
-            front.box(cx,y-1.42,.16,.60,.79,.22,trim)
-            front.box(cx,y-1.42,2.09,.63,.80,.21,trim)
-        front.box(x,y-.55,3.95,w+.27,2.96,.26,trim)
+            front.box(cx,pier_y,.16,.56,.78,2.18,wall)
+            front.box(cx,pier_y,.16,.70,.92,.28,"9c907b" if k==2 else trim)
+            front.box(cx,pier_y,2.12,.72,.94,.24,trim)
+            if k==2:
+                # Chamfered stone pedestal & inner arcade pilaster band
+                front.box(cx,pier_y,.44,.64,.86,.12,"c4b698")
+                front.box(cx,y+arcade_recess-.10,.18,.42,.24,arcade_ceiling_z-.24,wall)
+        front.box(x,y-.62,3.95,w+.32,3.15,.30,trim)
+        if k==2:
+            # Classical stone stringcourse belt moldings between 2F and 3F
+            front.box(x,y-.08,4.16,w+.36,.44,.16,"c9bc9f")
+            front.box(x,y-.06,7.55,w+.28,.34,.14,"c9bc9f")
+            front.box(x,y-.12,h-.58,w+.36,.52,.24,"d3c6aa")
         if style=="brick_arcade":
             # Staggered terracotta panel joints and a stepped masonry cornice.
             for level in range(9):
@@ -420,9 +588,18 @@ for k,(x,w,y,h,style,wall,trim,tile) in enumerate(FRONTAGES):
             for i in range(15):front.box(left+.42+i*w/15,y-.19,h-.67,.33,.56,.39,trim)
         for r in range(2):
             for i in range(n):
-                window(left+(i+.5)*pitch,y,4.65+r*3.35,pitch*.59,2.21,trim,
+                window(left+(i+.5)*pitch,y,4.65+r*3.35,pitch*.60,2.24,trim,
                        ("546b6e","6b7f7c","53686b")[(r+i)%3],style=="stone_arcade" and r==0)
     elif style in ("terrace","garden_bays"):
+        if deep_arcade:
+            # Ground-level warm stone colonnade framing the 2.65 m shaded loggia
+            n_col = 5
+            for i in range(n_col + 1):
+                cx = left + i * (w / n_col)
+                front.box(cx, y-1.35, .16, .48, .58, 3.16, "b9a88d")
+                front.box(cx, y-1.35, .16, .60, .70, .28, "8d7f6a")
+                front.box(cx, y-1.35, 3.10, .58, .68, .22, trim)
+            front.box(x, y-.70, 3.30, w+.24, 1.90, .26, trim)
         for r in range(2):
             z=4.7+r*3.10;n=4 if k<4 else 3; pitch=w/n
             window_wall(x,y,z,w-.70,2.18,n*2,trim,r)
@@ -431,7 +608,8 @@ for k,(x,w,y,h,style,wall,trim,tile) in enumerate(FRONTAGES):
                 bx=left+(i+.5)*pitch
                 front.box(bx,y-1.40,z-.06,pitch-.62,.22,.60,trim)
                 planter(bx,y-1.35,z+.48,pitch*.58,.47)
-            front.box(x,y-.77,3.32,w+.1,1.68,.23,trim)
+            if not deep_arcade:
+                front.box(x,y-.77,3.32,w+.1,1.68,.23,trim)
     elif style in ("glass_gallery","fins"):
         n=4 if style=="glass_gallery" else 5
         for r in range(2):
@@ -447,18 +625,46 @@ for k,(x,w,y,h,style,wall,trim,tile) in enumerate(FRONTAGES):
                 front.box(bx,y-.37,3.56,.32,.68,h-3.63,trim)
         front.box(x,y-.74,3.46,w+.12,1.72,.21,trim)
     else:
-        window_wall(x,y,4.28,w-.62,2.35,max(4,round(w/1.5)),trim,k)
-        for i in range(round(w*1.5)):
-            bx=left+.32+i*.61
-            if bx<right-.22:front.box(bx,y-.43,4.13,.10,.53,2.72,trim)
-        front.box(x,y-.78,3.35,w+.30,1.87,.22,trim)
+        # Timber Tea House (k=3) upgraded with deep 2.65 m timber-and-stone arcade,
+        # washed-stone framing pilasters (procedural-tw-v4 palette), deep window reveal,
+        # varied cedar louvers, projecting eave rafters, and planter rail.
+        if style == "tea_house":
+            n_col = 4
+            for i in range(n_col + 1):
+                cx = left + .24 + i * (w - .48) / n_col
+                front.box(cx, y-1.36, .16, .46, .52, .52, "9e9a8f")  # washed-stone plinth
+                front.box(cx, y-1.36, .68, .34, .38, 2.58, "4f3b2f")  # dark walnut timber post
+                front.box(cx, y-1.36, 3.16, .48, .56, .20, "6b5140")  # timber bracket capital
+            # Projecting timber canopy with visible wooden rafters underneath
+            front.box(x, y-.76, 3.36, w+.42, 2.25, .24, "564135")
+            for ri in range(13):
+                rx = left + .45 + ri * (w - .90) / 12
+                front.box(rx, y-.92, 3.24, .09, 1.85, .14, "745742")
+            # Washed-stone vertical edge frames & upper cornice breaking the brown box
+            for sx in (left+.34, right-.34):
+                front.box(sx, y-.06, 3.55, .68, .44, h-3.75, "c5bfb2")
+            front.box(x, y-.09, 3.60, w+.14, .42, .22, "c5bfb2")
+            front.box(x, y-.18, h-.55, w+.34, .68, .24, "5c4538")
+            window_wall(x, y, 4.18, w-1.55, 2.72, 8, "4a3a32", k)
+            # Staggered warm cedar vertical sun-louvers leaving central window bay open for depth
+            for i in range(round(w*1.6)):
+                bx = left + .82 + i * .58
+                if bx < right - .82 and not (x - 2.1 < bx < x + 2.1):
+                    front.box(bx, y-.48, 4.02, .11, .56, 3.05, "6e4f3b" if i % 2 else "5c4334")
+            planter(x, y-.85, 3.62, 4.1, .58)
+        else:
+            window_wall(x,y,4.28,w-.62,2.35,max(4,round(w/1.5)),trim,k)
+            for i in range(round(w*1.5)):
+                bx=left+.32+i*.61
+                if bx<right-.22:front.box(bx,y-.43,4.13,.10,.53,2.72,trim)
+            front.box(x,y-.78,3.35,w+.30,1.87,.22,trim)
         if style=="lantern":
             for b in range(3):
                 bx=left+(b+.5)*w/3
                 front.hull([chamfer(bx,y+5,h-.35,2.04,3.82,.18),chamfer(bx+.44,y+5,h+.73,1.24,3.62,.14)],"839d9c")
     # Small original signage and grounded shop furnishing breaks repeat patterns.
-    board_z=3.38 if arcade else 3.02
-    board_y=y-1.81 if arcade else y-.18
+    board_z=3.38 if arcade else (3.14 if style=="tea_house" else 3.02)
+    board_y=y-1.88 if arcade else (y-1.66 if deep_arcade else y-.18)
     front.box(x,board_y,board_z-.32,min(5.15,w*.53),.16,.65,("445a52","684c3d","716146","345c5f")[k%4])
     label,latin=signs[k]
     sign_type(label if cjk else latin,x,board_y-.088,board_z+.09,w*.36,.32,"f0e5c8",cjk)
@@ -483,27 +689,61 @@ facades["frontage_rings"]=json.dumps(frontage_rings)
 facades["frontage_styles"]=json.dumps([unit[4] for unit in FRONTAGES])
 facades["reference_way"]="336673482; street elevations are original illustrations"
 
+alights_obj = arcade_lights.finish("Arcade_warm_recessed_lights")
+alights_mat = solid.copy()
+alights_mat.name = "Warm recessed arcade downlights"
+al_bsdf = alights_mat.node_tree.nodes.get("Principled BSDF")
+al_vc = next(node for node in alights_mat.node_tree.nodes if node.type == "VERTEX_COLOR")
+alights_mat.node_tree.links.new(al_vc.outputs["Color"], al_bsdf.inputs["Emission Color"])
+al_bsdf.inputs["Emission Strength"].default_value = .95
+alights_obj.data.materials[0] = alights_mat
+
 park=Mesh()
+park_foliage_smooth=Mesh()
 canopies=[]
+hero_tree_xs=[]
 for k in range(62):
     if k<16:
-        x=-81+k*9.0; y=rng.uniform(-15.2,-13.0)
+        x=-81+k*9.0; y=rng.uniform(-15.0,-13.1)
     else:
         x=rng.uniform(-130,128); y=rng.uniform(-69,-22)
     if abs(x-JUNCTIONS[0][0])<8:continue
-    h=rng.uniform(4.3,6.5)
-    tree=rng.choice((["426941","587c45","648548","799950"],["375c49","4d7351","618358","79905d"],["516b40","668343","7e9454","8e9f5c"]))
-    canopies.append([round(x,2),round(y,2),round(h+.35,2)])
-    park.pole((x,y,.17),(x+.2,y+.08,h),.19,"766b53",.10)
-    park.ellipsoid(x,y,h+.68,1.94,1.78,1.34,tree[1],5,9,.11)
-    for j in range(10):
-        ang=j*2.4
-        distance=rng.uniform(1.0,2.55)
+    is_row = k < 16
+    is_hero = is_row and (-38 <= x <= 14)
+    h=rng.uniform(4.7,6.2) if is_row else rng.uniform(4.3,6.5)
+    # Sunlit warm olive-green crown gradient vs deep shaded underside for natural depth
+    tree=rng.choice((
+        ["385f3c","4f7c44","69944c","88ad58"],
+        ["345843","497550","628e58","7ea664"],
+        ["43643b","5c8343","789d51","93b360"]
+    ))
+    canopies.append([round(x,2),round(y,2),round(h+.45,2),1 if is_hero else 0])
+    if is_row:
+        hero_tree_xs.append((x, y, h))
+        # Dressed stone tree pit curb on the park sidewalk
+        park.box(x,y,.17,1.55,1.55,.11,"9f9788")
+        park.box(x,y,.26,1.25,1.25,.05,"5d5646")
+    # Tapered organic trunk with root flare & fork into spreading scaffold limbs
+    mid_x, mid_y, mid_z = x+.12, y+.06, h*.58
+    park.pole((x,y,.17),(mid_x,mid_y,mid_z),.26 if is_hero else .20,"6e5e48",.16 if is_hero else .14,sides=10 if is_hero else 8)
+    park.pole((mid_x,mid_y,mid_z),(x+.24,y+.14,h),.16 if is_hero else .14,"75654e",.09,sides=8)
+    rings_n, segs_n = (7, 12) if is_hero else (5, 9)
+    # Shaded lower-inner crown core + warm sunlit upper canopy clusters (smooth shaded!)
+    park_foliage_smooth.ellipsoid(x,y,h+.45,2.25 if is_hero else 1.94,2.05 if is_hero else 1.78,1.38,tree[0],rings_n,segs_n,.09)
+    park_foliage_smooth.ellipsoid(x+.35,y+.30,h+1.35,2.15 if is_hero else 1.72,1.95 if is_hero else 1.58,1.18,tree[3],rings_n,segs_n,.08)
+    n_boughs = 14 if is_hero else 10
+    for j in range(n_boughs):
+        ang=j*(TAU/n_boughs) + (k*.37)
+        distance=rng.uniform(1.15,3.10 if is_hero else 2.55)
         dx=distance*math.cos(ang); dy=distance*math.sin(ang)
-        ht=h+rng.uniform(-.45,1.18)
-        if j<5: park.pole((x+.07,y,h-2.5),(x+dx,y+dy,ht),.10,"776e54",.032,6)
-        park.ellipsoid(x+dx,y+dy,ht,1.13,1.10,1.04,
-                       tree[(j+1)%len(tree)],5,8,.16)
+        ht=h+rng.uniform(-.35,1.55 if is_hero else 1.18)
+        if j < (6 if is_hero else 5):
+            park.pole((mid_x,mid_y,mid_z+.4),(x+dx*.82,y+dy*.82,ht-.15),.11 if is_hero else .095,"72624c",.034,7 if is_hero else 6)
+        # Upper and sun-facing (-X/-Y afternoon sun) clusters get brighter warm-green vertex color
+        sun_side = 1 if (dx < .4 or ht > h + .45) else 0
+        c_idx = 3 if (ht > h + .85) else (2 if sun_side else (1 if j % 2 else 0))
+        rad_c = rng.uniform(1.12, 1.48) if is_hero else 1.13
+        park_foliage_smooth.ellipsoid(x+dx,y+dy,ht,rad_c,rad_c*.95,rad_c*.82,tree[c_idx],6 if is_hero else 5,10 if is_hero else 8,.14)
 for x in range(-78,60,9):
     park.box(x,-19,.20,6.8,.83,.50,"718653")
     if x%3==0:
@@ -525,7 +765,13 @@ for x,half,through in JUNCTIONS:
         park.pole((x+sign*6,y,5.38),(x+sign*6,sign*2.5,5.38),.07,"717c78",.05)
         park.box(x+sign*6,sign*3.45,4.91,.37,1.16,.53,"3e4847")
 items=park.finish("Park_trees_benches_lamps_and_signals")
-items["crowns"]=json.dumps(canopies,separators=(",",":"))
+items["crowns"]=json.dumps([[c[0],c[1],c[2]] for c in canopies],separators=(",",":"))
+canopy_obj=park_foliage_smooth.finish("Park_tree_canopies_smooth",smooth=True)
+canopy_mat=solid.copy()
+canopy_mat.name="Sunlit park camphor crowns"
+cm_bsdf=canopy_mat.node_tree.nodes.get("Principled BSDF")
+cm_bsdf.inputs["Roughness"].default_value=.84
+canopy_obj.data.materials[0]=canopy_mat
 
 # Light shelter and information board at the model bus stop; passengers and
 # vehicle path are separate from its footprint.
@@ -689,15 +935,16 @@ for row in range(128):
 quads("Frontage_upper_reflections_and_curtains",upper_glass,
       baked_texture("Upper glazing from original park reflections",512,128,colors,.36))
 
-# A metre-scaled seamless aggregate replaces a single flat swatch at street
-# distance. The overlay sits below every marking and follows the two asphalt decks.
+# A metre-scaled seamless sunlit aggregate replaces the overly dark flat swatch.
+# Calibrated in display-referred tones so afternoon daylight asphalt reads as warm medium slate.
 grain=random.Random(87355);pixels=array("f")
 for j in range(128):
     for i in range(128):
-        local=.88+.24*grain.random()+.05*math.cos(i*TAU/128)*math.sin(j*TAU/128)
-        if grain.random()<.026:local+=.30
-        pixels.extend((.154*local,.165*local,.174*local,1))
-asphalt=baked_texture("Original fine asphalt aggregate",128,128,pixels,.94)
+        wheel_wear = 1.04 + .05 * math.cos(j * TAU / 64)
+        local=(.88+.22*grain.random()+.05*math.cos(i*TAU/128)*math.sin(j*TAU/128)) * wheel_wear
+        if grain.random()<.035:local+=.24
+        pixels.extend((min(1.0,.335*local),min(1.0,.348*local),min(1.0,.358*local),1))
+asphalt=baked_texture("Original fine asphalt aggregate",128,128,pixels,.88)
 road_surfaces=[]
 def road_patch(x0,x1,y0,y1,z):
     ring=[(x0,y0,z),(x1,y0,z),(x1,y1,z),(x0,y1,z)]
@@ -706,18 +953,73 @@ road_patch(ROAD_START,ROAD_END,-8,8,.014)
 for x,half,through in JUNCTIONS:
     road_patch(x-half,x+half,-122.5 if through else 0,122.5 if through else 123,.033)
 quads("Roadbed_aggregate_below_markings",road_surfaces,asphalt)
+
+# Dappled afternoon tree canopy shade cast from the 15:38 SW sun onto the park sidewalk
+# and roadside asphalt edge (local sun cast direction ~ (+0.49, +0.87)).
+shade_rng = random.Random(44219)
+shade_w = 128
+shade_px = array("f")
+for j in range(shade_w):
+    ny = (j / (shade_w - 1)) * 2.0 - 1.0
+    for i in range(shade_w):
+        nx = (i / (shade_w - 1)) * 2.0 - 1.0
+        r = math.hypot(nx, ny)
+        if r >= 0.98:
+            alpha = 0.0
+        else:
+            # Soft mottled leaf-gap dapple using multi-frequency interference
+            dapple = (
+                0.55
+                + 0.22 * math.sin(nx * 7.5 + ny * 4.2) * math.cos(ny * 8.1 - nx * 3.7)
+                + 0.16 * math.sin(nx * 14.3 - ny * 11.7)
+                + 0.07 * (shade_rng.random() - 0.5)
+            )
+            falloff = max(0.0, 1.0 - r * r) ** 1.45
+            alpha = max(0.0, min(0.54, falloff * dapple * 0.62))
+        shade_px.extend((0.055, 0.085, 0.075, alpha))
+shade_img = bpy.data.images.new("Park dappled canopy shade", shade_w, shade_w, alpha=True)
+shade_img.pixels.foreach_set(shade_px)
+shade_img.file_format = "PNG"; shade_img.pack()
+shade_mat = bpy.data.materials.new("Park dappled canopy shade")
+shade_mat.use_nodes = True
+sh_bsdf = shade_mat.node_tree.nodes.get("Principled BSDF")
+sh_tex = shade_mat.node_tree.nodes.new("ShaderNodeTexImage"); sh_tex.image = shade_img
+shade_mat.node_tree.links.new(sh_tex.outputs["Color"], sh_bsdf.inputs["Base Color"])
+shade_mat.node_tree.links.new(sh_tex.outputs["Alpha"], sh_bsdf.inputs["Alpha"])
+sh_bsdf.inputs["Roughness"].default_value = 0.96
+shade_mat.surface_render_method = "BLENDED"
+shade_mat.use_backface_culling = False
+
+shade_quads = []
+for tx, ty, th in hero_tree_xs:
+    # Cast shadow across the park sidewalk (z=0.174) and spilling softly onto road shoulder (z=0.048)
+    sx, sy = tx + 2.4, ty + 4.3
+    rx, ry = 4.6, 3.8
+    ring_sw = [(sx-rx, max(-15.8, sy-ry), .174), (sx+rx, max(-15.8, sy-ry), .174),
+               (sx+rx, min(-8.12, sy+ry), .174), (sx-rx, min(-8.12, sy+ry), .174)]
+    if ring_sw[2][1] > ring_sw[0][1] + 0.5:
+        shade_quads.append((ring_sw, [(0,0),(1,0),(1,1),(0,1)]))
+    # Soft dappled spillover onto nearest asphalt lane edge
+    rx2, ry2 = 4.2, 2.3
+    sy2 = -6.2
+    ring_rd = [(sx+1.1-rx2, sy2-ry2, .052), (sx+1.1+rx2, sy2-ry2, .052),
+               (sx+1.1+rx2, sy2+ry2, .052), (sx+1.1-rx2, sy2+ry2, .052)]
+    shade_quads.append((ring_rd, [(0,0),(1,0),(1,1),(0,1)]))
+quads("Park_dappled_shade_decals", shade_quads, shade_mat)
+
 leafmap=ROOT/"source"/"leaf-spray.png"
 if leafmap.is_file():
     foliage=picture_material("Perforated camphor foliage | procedural leaf strokes",leafmap,True)
     foliage_rng=random.Random(1601); cards=[]
-    for x,y,h in canopies:
-        for j in range(24):
-            a=2.39996*j; v=.95-1.91*j/23
-            radius=math.sqrt(1-v*v)*(2.91+foliage_rng.random()*.39)
-            center=Vector((x+math.cos(a)*radius,y-math.sin(a)*radius,h+v*1.51))
-            size=1.9+foliage_rng.random()*.62
-            side=Vector((-math.sin(a),-math.cos(a),foliage_rng.uniform(-.2,.2))).normalized()*size*.5
-            up=Vector((0,0,size*.395))
+    for x,y,h,is_hero in canopies:
+        n_cards = 36 if is_hero else 24
+        for j in range(n_cards):
+            a=2.39996*j; v=.95-1.91*j/(n_cards-1)
+            radius=math.sqrt(max(0.0,1-v*v))*((3.25 if is_hero else 2.91)+foliage_rng.random()*.42)
+            center=Vector((x+math.cos(a)*radius,y-math.sin(a)*radius,h+v*(1.68 if is_hero else 1.51)))
+            size=(2.15 if is_hero else 1.9)+foliage_rng.random()*.65
+            side=Vector((-math.sin(a),-math.cos(a),foliage_rng.uniform(-.22,.22))).normalized()*size*.5
+            up=Vector((0,0,size*.41))
             cards.append(([center-side-up,center+side-up,center+side+up,center-side+up],
                           [(0,0),(1,0),(1,1),(0,1)]))
     quads("Park_camphor_leaf_sprays",cards,foliage)

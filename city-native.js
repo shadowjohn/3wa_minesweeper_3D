@@ -169,6 +169,52 @@
     // TW-G7 faces model -Z. Align that axis with the path tangent.
     model.rotation.y = Math.atan2(-dx,-dz);
   }
+  function makeContactShadowBatch(T, parent) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(10,16,20,0.74)');
+    grad.addColorStop(0.52, 'rgba(12,18,22,0.44)');
+    grad.addColorStop(0.82, 'rgba(14,20,24,0.14)');
+    grad.addColorStop(1, 'rgba(14,20,24,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+    const tex = new T.CanvasTexture(canvas);
+    const geo = new T.PlaneGeometry(1, 1);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new T.MeshBasicMaterial({
+      map: tex, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+    });
+    const mesh = new T.InstancedMesh(geo, mat, 10);
+    mesh.name = 'Vehicle_and_pedestrian_contact_shadows';
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 2;
+    mesh.count = 0;
+    parent.add(mesh);
+    const dummy = new T.Object3D();
+    return {
+      mesh,
+      reset() { mesh.count = 0; },
+      put(x, y, z, sx, sz, ry = 0) {
+        if (mesh.count >= 10) return;
+        dummy.position.set(x, y, z);
+        dummy.rotation.set(0, ry, 0);
+        dummy.scale.set(sx, 1, sz);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(mesh.count++, dummy.matrix);
+      },
+      commit() { mesh.instanceMatrix.needsUpdate = true; },
+      dispose() {
+        mesh.removeFromParent();
+        mesh.dispose();
+        geo.dispose();
+        mat.dispose();
+        tex.dispose();
+      }
+    };
+  }
   function localToLngLat(x, y) {
     const east = sin*x - cos*y, north = cos*x + sin*y;
     return [anchor[0] + east / (6371008.8 * Math.cos(latitude) * rad),
@@ -300,6 +346,8 @@
         this.cleanup.push(()=>this.crossCar.removeFromParent());
         this.signals=mountSignals(this.context.three.THREE,this.object);
         this.cleanup.push(()=>this.signals.dispose());
+        this.contactShadows=makeContactShadowBatch(this.context.three.THREE,this.object);
+        this.cleanup.push(()=>this.contactShadows.dispose());
         this.walkers=[0,1,2].map(i=>({
           body:this.object.getObjectByName('Walker_'+i),
           legs:[0,1].map(j=>this.object.getObjectByName('Leg'+i+j)),
@@ -363,13 +411,22 @@
       const sedan=this.models.sedan?.model, taxi=this.models.taxi?.model;
       if (sedan) {sedan.position.set(car.x,.035,car.lane); sedan.rotation.y=-Math.PI/2;}
       if (taxi) {taxi.position.set(cab.x,.035,cab.lane); taxi.rotation.y=-Math.PI/2;}
+      if (this.contactShadows) {
+        this.contactShadows.reset();
+        this.contactShadows.put(bus.x,.058,bus.lane,12.2,3.25,0);
+        this.contactShadows.put(car.x,.058,car.lane,5.3,2.35,0);
+        this.contactShadows.put(cab.x,.058,cab.lane,5.2,2.30,0);
+        this.contactShadows.put(cross.lane,.058,cross.x,5.2,2.30,-Math.PI/2);
+      }
       for(const [i,p] of this.walkers.entries()) {
         const time=t*(.93+.1*i)+[30,45,55][i], phase=wrap(time,250), reverse=phase>=125;
         const x=-57+(reverse?250-phase:phase);
         const distance=Math.min(Math.abs(x-.157)-4.4,Math.abs(x-62.587)-5.2);
         const ground=i===2?.055+.115*Math.min(1,Math.max(0,distance/.52)):.17;
-        p.body.position.set(x,ground,i===2?-10.7:9+i*.52);
+        const pz=i===2?-10.7:9+i*.52;
+        p.body.position.set(x,ground,pz);
         p.body.rotation.y=reverse?Math.PI:0;
+        this.contactShadows?.put(x,ground+.018,pz,1.15,1.15,0);
         const stride=Math.sin(time*5.35+i*.79);
         for (let j=0;j<2;j++) {
           const sign=j?-1:1;
@@ -377,6 +434,11 @@
           p.arms[j].rotation.z=-sign*stride*.26;
         }
       }
+      const commuter=this.models.commuter?.model;
+      if (commuter && this.contactShadows) {
+        this.contactShadows.put(commuter.position.x,commuter.position.y+.02,commuter.position.z,1.25,1.25,0);
+      }
+      this.contactShadows?.commit();
     }
     updateCommuter(model) {
       const phase=this.walkPhase.position.x;

@@ -9,10 +9,11 @@
   const metresLatitude = 6378137 * Math.PI / 180;
   const metresLongitude = metresLatitude * Math.cos(rad(center[1]));
   const offset = (at,east,north) => [at[0]+east/metresLongitude,at[1]+north/metresLatitude];
-  // Aim from the park side of 市政北五路 into each block, using offsets in metres.
+  // Aim from the park-side sidewalk of 市政北五路 at true human eye height (~1.72 m),
+  // positioned clear of streetlamps with foreground park canopy, crosswalk, traffic and three deep-arcade storefronts.
   const streetShots = [
-    {label:'惠來路二段 ～ 惠中三街',button:'看西段',east:-25.6,north:13.6,bearing:86,portraitBearing:101,pitch:83.2,height:2.8,distance:14},
-    {label:'惠中三街 ～ 惠中二街',button:'看東段',east:25.9,north:-19,bearing:341,portraitBearing:326,pitch:83.2,height:2.8,distance:14},
+    {label:'惠來路二段 ～ 惠中三街 · 公園人行道',button:'看西段',east:-11.6,north:-2.2,bearing:314,portraitBearing:321,pitch:84.8,height:0.62,distance:12.2},
+    {label:'惠中三街 ～ 惠中二街 · 公園人行道',button:'看東段',east:-12.44,north:-0.78,bearing:106,portraitBearing:113,pitch:84.8,height:0.62,distance:12.2},
     {label:'市政北五路 · 兩段街廓',button:'俯看街廓',east:-11.3,north:7.4,bearing:36,pitch:61,height:9,distance:151}
   ];
   const districtAnchors=[
@@ -99,7 +100,7 @@
         this.map.once('webglcontextlost',()=>this.message('地圖繪圖暫停，請重新載入恢復地圖','warning'));
         this.e8.setEnvironment({time:'2026-12-08T15:38:00+08:00',lighting:{ambientIntensity:2.05}});
         this.e8.setTerrain({tiles:[this.reference.terrainUrl],encoding:'mapbox',tileSize:256,minzoom:10,maxzoom:14,exaggeration:1});
-        this.map.setSky({'sky-color':'#8fbada','horizon-color':'#d5dce0','fog-color':'#b8c5d2','sky-horizon-blend':.43,'horizon-fog-blend':.41,'fog-ground-blend':.83});
+        this.map.setSky({'sky-color':'#86b4da','horizon-color':'#d9e1e5','fog-color':'#c4d0da','sky-horizon-blend':.40,'horizon-fog-blend':.38,'fog-ground-blend':.82});
         this.map.addSource('aerial',{type:'raster',tiles:[imagery],tileSize:256,minzoom:0,maxzoom:19,attribution:'影像來源：內政部國土測繪中心'});
         const before=this.map.getLayer('map_scene_layer')?'map_scene_layer':undefined;
         this.map.addLayer({id:'photo',type:'raster',source:'aerial',paint:{'raster-saturation':-.08,'raster-contrast':-.03,'raster-brightness-min':.045,'raster-fade-duration':150}},before);
@@ -273,12 +274,11 @@
       const groundTarget=offset(target,beyond*forward[0],beyond*forward[1]);
       return this.map.calculateCameraOptionsFromTo(eye,ground+subjectHeight+distance*Math.cos(p),groundTarget,ground);
     }
-    cityView(){
-      const bearing=88,pitch=64.5;
+    cityViewWith({bearing=87,pitch=65.4,leftFactor=.456,verticalFactor=.366,portraitVertical=.33,offsetEast=-36,offsetNorth=-2}={}){
       const portrait=this.width<this.height;
       const focal=this.height/(2*Math.tan(rad(this.map.getVerticalFieldOfView())/2));
-      const leftSpace=this.width*.465;
-      const verticalSpace=this.height*(portrait?.33:.37);
+      const leftSpace=this.width*leftFactor;
+      const verticalSpace=this.height*(portrait?portraitVertical:verticalFactor);
       let distance=0;
       const extent=this.nativeBoard?.bounds||bounds;
       for(const lng of [extent.west,extent.east])for(const lat of [extent.south,extent.north]){
@@ -288,7 +288,15 @@
         distance=Math.max(distance,focal*Math.abs(right)/leftSpace-forward*Math.sin(rad(pitch)),
           focal*Math.abs(forward)*Math.cos(rad(pitch))/verticalSpace-forward*Math.sin(rad(pitch)));
       }
-      return this.shot(offset(center,-30,0),22,bearing,pitch,distance);
+      return this.shot(offset(center,offsetEast,offsetNorth),22,bearing,pitch,distance);
+    }
+    cityViewCandidate(index){
+      if(index===1)return this.cityViewWith({bearing:88,pitch:65.2,leftFactor:.464,verticalFactor:.378,offsetEast:-32,offsetNorth:0});
+      if(index===2)return this.cityViewWith({bearing:85.5,pitch:65.6,leftFactor:.488,verticalFactor:.394,offsetEast:-36,offsetNorth:-5});
+      return this.cityView();
+    }
+    cityView(){
+      return this.cityViewWith({bearing:87.5,pitch:65.4,leftFactor:.476,verticalFactor:.388,offsetEast:-33,offsetNorth:-1});
     }
     travel(view,ms){
       if(!this.map||!view)return false;
@@ -340,8 +348,12 @@
       this.nativeBoard?.setFade(fade);
       if(this.nativeBoard && this.nativeBoard.visible!==(fade>0))this.nativeBoard.setVisible(fade>0);
     }
+    syncStreetShell(){
+      this.el.closest?.('.game-shell')?.classList.toggle('is-street',!!this.streetActive);
+    }
     home(animated=true){
       this.streetActive=false;this.streetView=0;this.savedCamera=null;this.hover=-1;
+      this.syncStreetShell();
       if(this.map)this.travel(this.cityView(),animated?980:0);
       this.request();
     }
@@ -350,15 +362,19 @@
       return this.nativeBoard?.positionOf(index)??null;
     }
     focus(index){return this.detail(index);}
+    detailView(index){
+      const target=this.locationOf(index)||this.streetAnchor();
+      const span=Math.max(this.nativeBoard.cellW,this.nativeBoard.cellH);
+      const distance=Math.min(360,Math.max(115,span*(this.width<this.height?2.04:1.38)));
+      return this.shot(target,19,74,58.5,distance);
+    }
     detail(index){
       if(!this.map||!this.board)return false;
       this.streetActive=false;this.streetView=0;
-      const target=this.locationOf(index)||this.streetAnchor();
-      const span=Math.max(this.nativeBoard.cellW,this.nativeBoard.cellH);
-      const distance=Math.min(360,Math.max(115,span*(this.width<this.height?2.04:1.35)));
+      this.syncStreetShell();
       if(Number.isInteger(index))this.keyboardIndex=index;
       this.request();
-      return this.travel(this.shot(target,18,76,57,distance),920);
+      return this.travel(this.detailView(index),920);
     }
     get nextStreetViewIndex(){return this.streetView<streetShots.length?(this.streetView+1)%streetShots.length:0;}
     get streetViewLabel(){return this.streetViews[this.streetView].label;}
@@ -400,6 +416,7 @@
       if(!this.map||!this.nativeBoard)return false;
       if(!this.streetActive)this.savedCamera={center:this.map.getCenter().toArray(),zoom:this.map.getZoom(),pitch:this.map.getPitch(),bearing:this.map.getBearing(),elevation:this.map.getCameraTargetElevation()};
       this.streetActive=true;this.streetView=0;this.hover=-1;this.keyboardIndex=-1;
+      this.syncStreetShell();
       this.request();
       return this.travel(this.streetCamera(),1850);
     }
@@ -411,6 +428,7 @@
     leaveStreet({keepCamera=false}={}){
       if(!this.streetActive)return false;
       this.streetActive=false;this.streetZoomOut=false;this.streetZoomInput=false;
+      this.syncStreetShell();
       const saved=this.savedCamera;this.savedCamera=null;
       if(keepCamera){
         this.updateBoardFade();

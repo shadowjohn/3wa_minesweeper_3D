@@ -103,6 +103,36 @@ svg use { pointer-events: none; }
 .end-actions button { font-weight: 700; padding: 7px 12px; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); }
 .end-actions button.solid { color: #143127; border-color: transparent; background: var(--mint); }
 @keyframes settle { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.game-shell.is-street .mast {
+  padding: 7px 12px;
+  background: rgba(12, 33, 29, .62);
+  backdrop-filter: blur(6px);
+  border-color: rgba(192, 224, 204, .18);
+  box-shadow: 0 3px 14px #06171026;
+}
+.game-shell.is-street .mast h1 { font-size: clamp(14px,1.1vw,18px); }
+.game-shell.is-street .telemetry {
+  min-width: 210px;
+  padding: 7px 11px 6px;
+  background: rgba(12, 33, 29, .58);
+  backdrop-filter: blur(6px);
+  border-color: rgba(192, 224, 204, .18);
+  box-shadow: 0 3px 14px #06171026;
+}
+.game-shell.is-street .telemetry .stats dd { font-size: clamp(15px,1.4vw,20px); }
+.game-shell.is-street .telemetry .progress-row { display: none; }
+.game-shell.is-street .controls {
+  background: rgba(12, 33, 29, .78);
+  backdrop-filter: blur(6px);
+}
+@media(max-width: 700px) {
+  .game-shell.is-street .telemetry { top: var(--top); left: auto; right: max(var(--edge),env(safe-area-inset-right)); width: auto; min-width: 0; }
+  .game-shell.is-street .telemetry .stats > div:first-child { display: none; }
+  .game-shell.is-street .telemetry .stats { grid-template-columns: auto auto; }
+  .game-shell.is-street .telemetry .stats > div:nth-child(2) { border: 0; padding-left: 0; }
+  .mine-world-credit { font-size: 9px; line-height: 1.25; }
+  .maplibregl-ctrl-attrib, .maplibregl-ctrl-bottom-left { display: none !important; }
+}
 noscript { position: fixed; inset: 40% auto auto 5%; background: var(--panel); padding: 12px; z-index: 10; }
 @media(max-width: 700px) {
   :root { --edge: 9px; }
