@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>台中城市踩地雷 3D｜玩法與畫面預覽</title>
+<style>
+  :root{color-scheme:dark;--ink:#0c1818;--paper:#fffdf2;--mint:#9df6d1;--line:rgba(220,245,231,.27);--font:"Microsoft JhengHei UI","PingFang TC",sans-serif;--digits:"Bahnschrift","Cascadia Mono",monospace}
+  *{box-sizing:border-box}
+  body{margin:0;background:#0b1716;color:var(--paper);font:16px/1.45 var(--font)}
+  button,a{font:inherit}
+  .stage{--accent:var(--mint);position:relative;isolation:isolate;display:flex;flex-direction:column;justify-content:space-between;min-height:520px;height:100vh;height:100svh;overflow:hidden;background:#172823}
+  .stage[data-scene="impact"]{--accent:#ffad72}
+  .visual,.shade{position:absolute;z-index:-1;inset:0;pointer-events:none}
+  .visual img{position:absolute;width:100%;height:100%;object-fit:cover;object-position:center;opacity:0;transition:opacity .32s ease;background:#162724}
+  .visual img.current{opacity:1}
+  .shade{background:linear-gradient(180deg,rgba(5,18,17,.84) 0,rgba(5,18,17,.06) 23%,transparent 44%,rgba(5,18,17,.13) 62%,rgba(5,18,17,.96) 100%)}
+  .top,.bottom{width:100%;padding:clamp(18px,2.7vw,48px) clamp(20px,3.7vw,76px)}
+  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:28px}
+  .brand{display:flex;align-items:center;gap:12px}
+  .mark{flex:none;width:32px;height:32px;display:grid;grid-template-columns:1fr 1fr;gap:3px;transform:rotate(-8deg)}
+  .mark i{border:1.5px solid var(--mint);background:#132921aa}.mark i:nth-child(2){background:var(--mint);transform:translate(2px,-2px)}
+  .eyebrow{font-size:12px;letter-spacing:.16em;color:var(--mint);font-weight:700}
+  h1,h2,p,dl,dd{margin:0}
+  h1{font-size:clamp(20px,2vw,31px);line-height:1.22;letter-spacing:.025em;font-weight:750;text-shadow:0 2px 14px #071916}
+  .edition{font:600 .6em var(--digits);letter-spacing:.02em;vertical-align:top;margin-left:.28em}
+  .hud{width:clamp(280px,27vw,425px);color:#f9fff4;background:#0b1b19e8;padding:13px 17px 12px;border:1px solid var(--line);border-top:2px solid var(--accent)}
+  .metrics{display:grid;grid-template-columns:1.2fr 1fr 1.1fr;gap:10px}
+  .metrics>div+div{border-left:1px solid var(--line);padding-left:15px}
+  .metrics dt,.progress-copy{font-size:12px;color:#d8e6dd;letter-spacing:.05em}
+  .metrics dd{font:600 clamp(22px,2.3vw,35px)/1.1 var(--digits);font-variant-numeric:tabular-nums;margin-top:4px}
+  .metrics>div:first-child dd{color:var(--accent)}
+  .progress-copy{display:flex;justify-content:space-between;margin:10px 0 4px;align-items:center}
+  .progress-copy output{font:600 13px var(--digits)}
+  progress{display:block;border:0;width:100%;height:3px;background:#40524b;color:var(--accent);accent-color:var(--accent)}
+  progress::-webkit-progress-bar{background:#40524b}progress::-webkit-progress-value{background:var(--accent);transition:width .25s ease}progress::-moz-progress-bar{background:var(--accent)}
+  .bottom{display:flex;align-items:flex-end;justify-content:space-between;gap:24px}
+  .caption{max-width:34em;text-shadow:0 1px 8px #03100f,0 2px 12px #03100f}
+  .state-meta{display:flex;align-items:center;gap:9px;font-size:12px;letter-spacing:.075em;color:#e1eee2}
+  .state-meta:before{content:"";width:26px;height:2px;background:var(--accent)}
+  h2{font-weight:750;font-size:clamp(32px,4vw,66px);letter-spacing:.04em;line-height:1.15;margin:8px 0}
+  .caption p{color:#ecf2e8;font-size:clamp(14px,1.2vw,18px);line-height:1.65;text-wrap:pretty}
+  .views{display:flex;gap:6px;flex:none;align-self:flex-end}
+  .views button{appearance:none;position:relative;display:flex;align-items:flex-end;isolation:isolate;overflow:hidden;color:#f8fff8;background:#0b1717;border:1px solid #657773;border-radius:3px;width:clamp(65px,6.8vw,114px);height:clamp(52px,4.5vw,78px);padding:6px 8px;cursor:pointer;letter-spacing:.04em;font-size:13px;font-weight:700;line-height:1.15;text-align:left}
+  .views button:before{content:"";position:absolute;inset:0;z-index:-1;background-image:linear-gradient(0deg,rgba(3,13,12,.97),rgba(3,13,12,.18) 85%),var(--thumb);background-size:cover;background-position:center;transition:opacity .2s;opacity:.84}
+  .views button[aria-pressed="true"]{border:2px solid var(--accent);color:#fff;padding:5px 7px}
+  .views button[aria-pressed="true"]:after{content:"";position:absolute;right:5px;top:5px;width:6px;height:6px;background:var(--accent)}
+  .views button:hover:before{opacity:1}
+  .views button:focus-visible{outline:3px solid #ffed90;outline-offset:3px}
+  .sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+  @media(max-width:800px) and (min-height:560px){
+    .bottom{align-items:flex-start;flex-direction:column;gap:16px}
+    .views{align-self:flex-start}
+    .views button{width:85px}
+    .hud{width:260px}
+  }
+  @media(max-width:600px) and (min-height:500px){
+    .stage{height:auto;height:100svh;min-height:530px;display:grid;grid-template-rows:auto minmax(140px,1fr) auto;background:#10201c}
+    .top{grid-row:1;display:block;padding:calc(15px + env(safe-area-inset-top,0px)) 17px 0;background:#10201c}
+    .brand{gap:10px}.mark{width:25px;height:25px}.eyebrow{font-size:11px}.brand-text{display:flex;flex-direction:column;gap:3px}
+    h1{font-size:23px}
+    .hud{margin-top:13px;width:100%;padding:8px 12px 9px}
+    .metrics{gap:5px}.metrics dt,.progress-copy{font-size:11px}.metrics dd{font-size:24px;margin-top:1px}
+    .progress-copy{margin:4px 0 3px}
+    .visual{position:relative;grid-row:2;grid-column:1;z-index:0;inset:auto;margin-top:8px;min-height:0;overflow:hidden}
+    .visual img{object-fit:cover;object-position:center}
+    .visual img[data-art="city"]{object-fit:contain}
+    .shade{display:none}
+    .bottom{grid-row:3;padding:10px 17px calc(13px + env(safe-area-inset-bottom,0px));gap:11px;align-items:stretch;display:flex;flex-direction:column;background:#10201c}
+    .state-meta{font-size:11px}h2{font-size:26px;letter-spacing:.03em;margin:3px 0}.caption p{font-size:13px;line-height:1.5}
+    .views{width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.views button{width:100%;height:46px;font-size:12px}
+  }
+  @media(max-height:520px) and (min-width:520px){
+    .stage{min-height:320px}.top,.bottom{padding:12px 18px}.hud{width:248px;padding:7px 10px}.metrics dd{font-size:22px}.progress-copy{margin-top:4px}h2{font-size:30px}.caption p{font-size:12px}.views button{width:62px;height:44px;font-size:12px}
+  }
+  @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+  .play-link{display:inline-flex;align-items:center;gap:.5em;margin-top:9px;padding:9px 17px;border-radius:7px;background:#d7f9d2;color:#143c32;font-size:14px;font-weight:800;text-decoration:none;box-shadow:0 3px 15px #062b2655}
+  .play-link:hover,.play-link:focus-visible{background:#fff4b8}
+</style>
+<main class="stage" id="preview" data-scene="city">
+  <div class="visual" id="art" role="img" aria-label="半透明方格棋盤覆蓋台中，仍可看見街廓和建物。">
+    <img class="current" data-art="city" src="art/city.jpg" alt="" fetchpriority="high">
+    <img data-art="open" src="art/open.jpg" alt="">
+    <img data-art="street" src="art/street.jpg" alt="">
+    <img data-art="impact" src="art/impact.jpg" alt="">
+  </div>
+  <div class="shade" aria-hidden="true"></div>
+  <header class="top">
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><div class="brand-text"><div class="eyebrow">玩法與畫面概念預覽</div><h1>台中城市踩地雷<span class="edition">3D</span></h1></div></div>
+    <section class="hud" aria-label="計分面板">
+      <dl class="metrics"><div><dt>得分</dt><dd id="score">120</dd></div><div title="總雷數減去已插旗數"><dt>估計餘雷</dt><dd id="flags">8</dd></div><div><dt id="time-label">時間</dt><dd id="clock">00:24</dd></div></dl>
+      <div class="progress-copy"><span>已開安全格</span><output id="progress-text">12 / 71</output></div>
+      <progress aria-label="已開安全格" id="safe-progress" max="71" value="12">12 / 71</progress>
+    </section>
+  </header>
+  <footer class="bottom">
+    <div class="caption"><div class="state-meta">初級盤・9 × 9・10 雷</div><h2 id="scene-name">台中全景</h2><p id="scene-copy">隔著半透明格蓋看街廓，從已翻出的數字推理下一步。</p><a class="play-link" href="game.html">開始遊戲 <span aria-hidden="true">→</span></a></div>
+    <nav class="views" aria-label="切換展示畫面">
+      <button type="button" data-view="city" style="--thumb:url('art/city.jpg')" aria-pressed="true">全景</button>
+      <button type="button" data-view="open" style="--thumb:url('art/open.jpg')" aria-pressed="false">拆格連開</button>
+      <button type="button" data-view="street" style="--thumb:url('art/street.jpg')" aria-pressed="false">街景</button>
+      <button type="button" data-view="impact" style="--thumb:url('art/impact.jpg')" aria-pressed="false">踩雷</button>
+    </nav>
+  </footer>
+  <p id="announcement" class="sr" aria-live="polite" aria-atomic="true"></p>
+</main>
+<script>
+  const scenes = {
+    city: { title:'台中全景', text:'隔著半透明格蓋看街廓，從已翻出的數字推理下一步。', description:'台中上方的大面積半透明棋盤，遠方仍可辨認城市街廓。', safe:12, time:'00:24' },
+    open: { title:'拆開一排安全格', text:'格蓋分片、依序滑開。這一步新開 6 格，每格 10 分，共加 60 分。', description:'連開的格蓋分片朝相鄰格移動，數字留在棋盤上。', safe:18, time:'00:27' },
+    street: { title:'穿過格縫看街景', text:'拉近看車流和行人，再切回全景。切換鏡位保留同一局的分數與盤面。', description:'近距離街景呈現棋盤之下的車流、行人和建物。', safe:18, time:'00:27' },
+    impact: { title:'衝擊停在棋盤', text:'此幕已插 6 旗。踩雷的衝擊沿盤面散開，街道保持完整，本局停在 180 分。', description:'踩雷以盤面內的光環與碎片表現，城市街景保持完整。', safe:18, time:'00:27' }
+  };
+  const stage=document.querySelector('#preview');
+  const buttons=Array.from(document.querySelectorAll('[data-view]'));
+  const artwork=Array.from(document.querySelectorAll('[data-art]'));
+  function selectScene(key, announce=true){
+    if (!Object.hasOwn(scenes,key)) key='city';
+    const scene=scenes[key];
+    stage.dataset.scene=key;
+    document.querySelector('#art').setAttribute('aria-label',scene.description);
+    artwork.forEach(img=>img.classList.toggle('current',img.dataset.art===key));
+    buttons.forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.view===key)));
+    document.querySelector('#score').textContent=String(scene.safe*10);
+    document.querySelector('#flags').textContent=String(10-(key==='impact'?6:2));
+    document.querySelector('#clock').textContent=scene.time;
+    document.querySelector('#time-label').textContent=key==='impact'?'時間已停':'時間';
+    document.querySelector('#progress-text').textContent=scene.safe+' / 71';
+    document.querySelector('#safe-progress').value=scene.safe;
+    document.querySelector('#scene-name').textContent=scene.title;
+    document.querySelector('#scene-copy').textContent=scene.text;
+    if(announce) document.querySelector('#announcement').textContent=scene.title+'。'+scene.text;
+  }
+  buttons.forEach((button,index)=>{
+    button.addEventListener('click',()=>selectScene(button.dataset.view));
+    button.addEventListener('keydown',event=>{
+      const offsets={ArrowRight:1,ArrowLeft:-1,Home:-index,End:buttons.length-1-index};
+      if(!Object.hasOwn(offsets,event.key))return;
+      event.preventDefault();
+      const next=buttons[(index+offsets[event.key]+buttons.length)%buttons.length];
+      next.focus();
+      selectScene(next.dataset.view);
+    });
+  });
+  selectScene(location.hash.slice(1),false);
+  window.addEventListener('hashchange',()=>selectScene(location.hash.slice(1)));
+</script>
+</html>

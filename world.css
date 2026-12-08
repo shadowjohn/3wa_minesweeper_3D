@@ -1,0 +1,22 @@
+.mine-map-host, .mine-world-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.mine-map-host { background: #24383d; }
+.mine-world-canvas { pointer-events: none; }
+.mine-world:focus-visible { outline: 2px solid #64efda; outline-offset: -3px; }
+.mine-world .e8-mode-control { display: none; }
+.mine-world-credit {
+  position: absolute;
+  right: max(7px, env(safe-area-inset-right));
+  bottom: max(3px, env(safe-area-inset-bottom));
+  padding: 2px 5px;
+  background: rgba(7,24,29,.78);
+  color: #e4f2ef;
+  border-radius: 3px;
+  font: 10px/1.3 system-ui,sans-serif;
+}
+.mine-world-credit a { color: inherit; }
+@media (max-width: 580px) { .mine-world-credit { font-size: 8px; } }

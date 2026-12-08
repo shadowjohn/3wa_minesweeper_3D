@@ -1,0 +1,8 @@
+#accessible-board:not([hidden]){position:absolute;inset:0;z-index:2;display:grid;place-items:center;padding:95px 12px 100px;background:rgba(10,34,34,.78);overflow:auto}
+.flat-panel{max-width:100%;max-height:100%;overflow:auto;border:1px solid #719a8b;background:#122e2c;color:#f2f8ed;border-radius:12px;padding:13px 16px;box-shadow:0 12px 45px #071c1a90}
+.flat-panel h2{margin:0;font-size:17px}.flat-panel p{margin:3px 0 9px;color:#cad9cf;font-size:12px}
+.flat-grid{display:grid;grid-template-columns:repeat(var(--cols),minmax(22px,1fr));width:max-content;gap:2px}
+.flat-grid button{width:clamp(24px,3.6vh,40px);height:clamp(24px,3.6vh,40px);padding:0;border:1px solid #709d90;border-radius:3px;background:linear-gradient(150deg,#4a796f,#355d55);color:#fff4d3;font:bold 16px/1 system-ui;cursor:pointer}
+.flat-grid button:focus-visible{outline:2px solid #ffdc80;outline-offset:0;z-index:1}.flat-grid .flat-open{background:#dce9da;border-color:#aac0ad;color:#222}.flat-grid .flat-hit{background:#f28c54;color:#44241d}
+.flat-grid [data-symbol="1"]{color:#2449a3}.flat-grid [data-symbol="2"]{color:#176036}.flat-grid [data-symbol="3"]{color:#91382e}
+@media(max-width:600px){#accessible-board:not([hidden]){padding:106px 7px 100px}.flat-panel{padding:9px}}
