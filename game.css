@@ -27,6 +27,36 @@ button:focus-visible, summary:focus-visible, select:focus-visible, a:focus-visib
 .game-shell { position: relative; width: 100%; height: 100%; height: 100dvh; overflow: hidden; isolation: isolate; }
 #world, #street-world { position: absolute; inset: 0; width: 100%; height: 100%; }
 #street-world { z-index: 2; background: #63867e; }
+#victory-fx, #victory-still {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  pointer-events: none;
+  background: linear-gradient(180deg, #061527ee, #0b2138b0 44%, transparent 84%);
+}
+#victory-still span {
+  --flare: #ffd16b;
+  --rays: 0deg;
+  position: absolute;
+  width: clamp(94px, 24vmin, 200px);
+  aspect-ratio: 1;
+  left: 50%;
+  top: 25%;
+  translate: -50% -50%;
+  background: radial-gradient(circle, #fff8e0 0 4%, transparent 5%),
+    repeating-conic-gradient(from var(--rays), var(--flare) 0 2deg, transparent 2deg 16deg);
+  mask-image: radial-gradient(circle, #000 0 5%, transparent 6% 17%, #000 19% 41%, transparent 62%);
+  filter: drop-shadow(0 0 7px var(--flare));
+}
+#victory-still span:nth-child(2) { --flare: #80ffe9; --rays: 8deg; left: 25%; top: 33%; scale: .74; }
+#victory-still span:nth-child(3) { --flare: #ff9dc8; --rays: 4deg; left: 76%; top: 34%; scale: .82; }
+@media (orientation: portrait) {
+  #victory-still span { top: 31%; }
+  #victory-still span:nth-child(2) { left: 19%; top: 40%; }
+  #victory-still span:nth-child(3) { left: 80%; top: 41%; }
+}
 .hud-panel { background: var(--panel); border: 1px solid var(--line); box-shadow: 0 6px 28px #06171045; border-radius: 13px; }
 .mast, .telemetry, .lower-hud, .outcome, .source { position: absolute; z-index: 5; }
 .mast { top: var(--top); left: max(var(--edge),env(safe-area-inset-left)); display: flex; align-items: center; gap: 11px; padding: 12px 16px; pointer-events: none; }
@@ -100,6 +130,45 @@ svg use { pointer-events: none; }
 .outcome { max-width: min(390px,calc(100vw - 2 * var(--edge))); right: var(--edge); bottom: calc(var(--bottom) + 46px); padding: 15px 18px; animation: settle .22s ease-out; z-index: 8; }
 .outcome h2 { font-size: 20px; margin: 0; }
 .outcome p { font-size: 13px; margin: 4px 0 0; color: var(--faint); }
+.outcome.is-victory {
+  width: min(430px, calc(100% - 2 * var(--edge)));
+  max-width: none;
+  left: 50%;
+  right: auto;
+  bottom: max(102px, calc(var(--bottom) + 60px));
+  translate: -50% 0;
+  padding: clamp(16px, 2.2vw, 26px) clamp(17px, 3vw, 29px) 16px;
+  text-align: center;
+  border-color: #edc281ad;
+  background: radial-gradient(ellipse at 50% -24%, #80653c5e 0%, transparent 62%), #0b2321f5;
+  box-shadow: inset 0 1px #fff1b74a, 0 15px 42px #030e0d96;
+}
+.outcome.is-victory h2 { color: #ffe6a9; font-size: clamp(31px, 4vw, 44px); line-height: 1.1; }
+#victory-skip {
+  position: absolute;
+  top: 9px;
+  right: 10px;
+  min-height: 34px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  color: var(--warm);
+  background: #162e28;
+  font-size: 12px;
+}
+#victory-skip:hover { background: #29443a; }
+#result-time-wrap { margin: 10px 0 4px; display: grid; gap: 2px; justify-items: center; }
+#result-time-wrap span { font-size: 12px; letter-spacing: .12em; color: var(--faint); }
+#result-time {
+  display: block;
+  color: var(--ink);
+  font: 750 clamp(35px, 4.8vw, 54px)/1 "Cascadia Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.outcome.is-victory .end-actions { justify-content: center; }
+.outcome.is-victory .end-actions .solid { background: #ffe2a0; box-shadow: 0 3px 14px #ffca794b; }
+.outcome.is-victory .end-actions .solid:hover { background: #ffebc2; }
+@media (prefers-reduced-motion: reduce) { .outcome.is-victory { animation: none; } }
+.outcome.is-victory.is-reduced { animation: none; }
 .end-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; justify-content: flex-end; }
 .end-actions button { font-weight: 700; min-height: 44px; padding: 9px 16px; background: rgba(16, 42, 36, .78); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); white-space: nowrap; }
 .end-actions button.solid { color: #0e281f; border-color: transparent; background: var(--mint); box-shadow: 0 3px 14px rgba(167, 243, 205, .28); }
@@ -223,4 +292,9 @@ noscript { position: fixed; inset: 40% auto auto 5%; background: var(--panel); p
   .stats dd { font-size: 19px; }
   .progress-row { margin-top: 4px; }
   .drawer { max-height: 65dvh; }
+  .outcome.is-victory { bottom: calc(var(--bottom) + 53px); padding-block: 11px; }
+  .outcome.is-victory h2 { font-size: 26px; }
+  #result-time-wrap { margin-top: 5px; }
+  #result-time { font-size: 32px; }
+  .outcome.is-victory .end-actions { margin-top: 8px; }
 }

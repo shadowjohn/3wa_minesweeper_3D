@@ -40,14 +40,16 @@
   }
   function formatHourLabel(hour) {
     const h = ((hour % 24) + 24) % 24;
-    const hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+    const minutes = Math.floor(h * 60 + 1e-7) % 1440;
+    const hh = Math.floor(minutes / 60), mm = minutes % 60;
     const clock = String(hh).padStart(2,'0') + ':' + String(mm).padStart(2,'0');
     const phase = (h >= 5.2 && h < 7.2) ? '日出' : (h >= 7.2 && h < 16.9) ? '日間' : (h >= 16.9 && h < 18.9) ? '黃昏' : '夜晚';
     return { clock, phase, label: clock + ' ' + phase };
   }
   function formatIsoTaipei(hour) {
     const h = ((hour % 24) + 24) % 24;
-    const hh = Math.floor(h), mm = Math.floor((h - hh) * 60), ss = Math.floor(((h - hh) * 60 - mm) * 60);
+    const seconds = Math.round(h * 3600) % 86400;
+    const hh = Math.floor(seconds / 3600), mm = Math.floor(seconds / 60) % 60, ss = seconds % 60;
     return `2026-12-08T${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}:${String(ss).padStart(2,'0')}+08:00`;
   }
   function nightEnvelope(h, riseStart, riseEnd, fallStart, fallEnd) {
@@ -123,6 +125,7 @@
     target:[120.640800,24.162780],bearing:289,pitch:80,height:3.6,distance:88};
   const trafficRoads=new Set(['primary','secondary','tertiary','residential','service']);
   const roadMetresLatitude=6371008.8*rad(1);
+  const maxRenderPixelRatio=1.5;
   const visibleBuildings = ['!=',['get','hide_3d'],true];
   const playableEyeHeight=24, streetReturnEyeHeight=40;
   const closedRing = ({west,east,south,north},pad=0) => [
@@ -162,16 +165,16 @@
       this.reference=window.MineTerrain;
       const urlParams=typeof location!=='undefined'?new URLSearchParams(location.search):null;
       const fixedHour=parseHourParam(urlParams);
-      this.dayHour=fixedHour??15.633; // Default starts at bright afternoon 15:38 (+08:00)
+      this.dayHour=fixedHour??15;
       const cycSec=parseFloat(urlParams?.get('cycleSeconds')||'');
       this.dayCycleSeconds=Number.isFinite(cycSec)&&cycSec>=10?cycSec:96;
       const pauseParam=urlParams?.get('pauseCycle');
       this.dayCyclePaused=pauseParam!==null?(pauseParam!=='0'&&pauseParam!=='false'):(fixedHour!==null);
-      this.dayLastTick=0; this.dayLastEnvHour=-999;
+      this.dayNightTimer=null;
       this.lightingState=computeDayNight(this.dayHour);
       this.onDayNight=null;
       this.onVisibility=()=>{
-        this.dayLastTick=0;
+        this.scheduleDayNight();
         if(document.hidden && this.cascadeCam) this.interruptCascade({keepCamera:false});
       };
       document.addEventListener('visibilitychange',this.onVisibility);
@@ -195,6 +198,8 @@
         const streetTerrain=new URL('street/terrain-patch.png',document.baseURI).href;
         this.e8=new Easymap(this.host.id,{
           center:{longitude:center[0],latitude:center[1]},zoom:15,pitch:60,bearing:75,
+          // Keep the 3D framebuffer bounded on high-density displays.
+          pixelRatio:Math.min(window.devicePixelRatio||1,maxRenderPixelRatio),
           // Only the street DEM tile has a graded display version beneath the GLB.
           transformRequest:(url,type)=>type==='Tile'&&url===terrainTile?{url:streetTerrain}:undefined,
           modelLoading:{decoders:{dracoPath:'/inc/javascript/easymap8/vendor/draco/'}},
@@ -224,9 +229,10 @@
         this.nativeBoard=new window.MineNativeBoard(this.e8,{bounds,groundAltitude:this.reference.height});
         if(this.board)this.nativeBoard.setBoard(this.board,{reducedMotion:this.reduced});
         this.installBuildings(before);
-        this.applyDayNight(true);
-        this.dayNightFrame=()=>{this.tickDayNight();this.tickCascadeCamera();};
-        this.e8.getNativeContext().three.on('preRender',this.dayNightFrame);
+        this.applyDayNight();
+        this.scheduleDayNight();
+        this.cascadeFrame=()=>this.tickCascadeCamera();
+        this.e8.getNativeContext().three.on('preRender',this.cascadeFrame);
         this.lastZoom=this.map.getZoom();
         this.map.on('move',()=>this.updateBoardFade());
         this.map.on('zoom',event=>this.trackStreetZoom(event));
@@ -692,18 +698,31 @@
           {t:2.24, cam:safeShot(stragglerLL,28,orig.bearing-10,64.2,baseDist*1.08)},
           {t:2.98, cam:orig}
         ];
-      } else {
-        // mage: gentle orbital contour pass (narrower on mobile portrait!)
+      } else if(aid==='mage'){
+        const spell=plan.spell;
+        const bodyScale=clamp(this.nativeBoard.unit*0.012,0.75,1.08);
+        const closeShot=(bearing,distance)=>this.shot(originLL,26+bodyScale*36,bearing,65.2,distance);
+        const medium=closeShot(orig.bearing-24,portrait?112:98);
+        const portraitStart=closeShot(orig.bearing-18,portrait?78:58);
+        const portraitEnd=closeShot(orig.bearing-8,portrait?74:52);
+        const boardView=this.cityViewWith({bearing:orig.bearing+(portrait?7:12),pitch:65.2});
         keys=[
           {t:0.00, cam:orig},
-          {t:0.55, cam:safeShot(originLL,24,orig.bearing+(portrait?5:8),63.8,baseDist*1.06)},
-          {t:1.52, cam:safeShot(centroidLL,24,orig.bearing+(portrait?14:25),63.4,baseDist*1.12)},
-          {t:2.12, cam:safeShot(frontierLL,26,orig.bearing+(portrait?6:11),63.0,baseDist*1.10)},
-          {t:2.78, cam:orig}
+          {t:0.40, cam:medium},
+          {t:spell.closeup, cam:portraitStart},
+          {t:spell.release, cam:portraitEnd},
+          {t:spell.board, cam:boardView},
+          {t:spell.firstHit+spell.wave+0.28, cam:boardView},
+          {t:spell.finish, cam:orig}
         ];
+      } else return;
+      for(const key of keys){
+        const center=key.cam.center;
+        if(!Array.isArray(center))key.cam={...key.cam,center:[center.lng,center.lat]};
       }
       this.lastCascadeInterrupt=false;
-      this.cascadeCam={startMs:performance.now(),duration:plan.duration,orig,keys,anomalyId:aid};
+      const startMs=this.nativeBoard.cascadeFx?.active?.startMs??performance.now();
+      this.cascadeCam={startMs,duration:plan.duration,orig,keys,anomalyId:aid};
       this.map.triggerRepaint();
     }
     tickCascadeCamera(){
@@ -854,8 +873,8 @@
       if (!Number.isFinite(hour)) return this.lightingState;
       this.dayHour = ((hour % 24) + 24) % 24;
       if (pause !== undefined) this.dayCyclePaused = !!pause;
-      this.dayLastTick = 0;
-      this.applyDayNight(true);
+      this.applyDayNight();
+      this.scheduleDayNight();
       this.map?.triggerRepaint();
       return this.lightingState;
     }
@@ -863,40 +882,36 @@
     getLightingState() { return { ...this.lightingState, paused: this.dayCyclePaused, cycleSeconds: this.dayCycleSeconds }; }
     setCyclePaused(paused) {
       this.dayCyclePaused = !!paused;
-      this.dayLastTick = 0;
+      this.scheduleDayNight();
       this.onDayNight?.(this.getLightingState());
       this.map?.triggerRepaint();
     }
     stepDayNightPhase() {
       const stops = [15.63, 17.85, 21.5, 6.1];
-      const next = stops.find(h => h > this.dayHour + 0.35) ?? stops[0];
-      return this.setTimeOfDay(next);
+      const current = stops.findIndex(hour => formatHourLabel(hour).phase === this.lightingState.phase);
+      return this.setTimeOfDay(stops[(current + 1) % stops.length]);
     }
-    tickDayNight() {
-      if (!this.alive || !this.map || this.dayCyclePaused || document.hidden) {
-        this.dayLastTick = 0;
-        return;
-      }
-      const now = performance.now();
-      if (this.dayLastTick) {
-        // Clamp dt so returning from a suspended tab never jumps or flickers
-        const dt = Math.min((now - this.dayLastTick) / 1000, 0.25);
-        this.dayHour = (this.dayHour + (dt / this.dayCycleSeconds) * 24) % 24;
-        this.applyDayNight(false);
-      }
-      this.dayLastTick = now;
-      this.map.triggerRepaint();
+    scheduleDayNight() {
+      clearTimeout(this.dayNightTimer);
+      this.dayNightTimer = null;
+      if (!this.alive || !this.map || this.dayCyclePaused || document.hidden) return;
+      // Update the map once per simulated hour, without catching up after a hidden tab.
+      const hourMs = Math.min(2147483647, this.dayCycleSeconds * (1000 / 24));
+      this.dayNightTimer = setTimeout(() => {
+        this.dayNightTimer = null;
+        if (!this.alive || !this.map || this.dayCyclePaused || document.hidden) return;
+        this.dayHour = (Math.floor(this.dayHour) + 1) % 24;
+        this.applyDayNight();
+        this.map.triggerRepaint();
+        this.scheduleDayNight();
+      }, hourMs);
     }
-    applyDayNight(forceEnv = false) {
+    applyDayNight() {
       if (!this.map) return;
       const st = this.lightingState = computeDayNight(this.dayHour);
-      const envDelta = Math.abs(this.dayHour - this.dayLastEnvHour);
-      if (forceEnv || envDelta >= 0.055 || envDelta > 12) {
-        this.dayLastEnvHour = this.dayHour;
-        try {
-          this.e8.setEnvironment({ time: st.isoTime, lighting: { ambientIntensity: st.ambientIntensity } });
-        } catch {}
-      }
+      try {
+        this.e8.setEnvironment({ time: st.isoTime, lighting: { ambientIntensity: st.ambientIntensity } });
+      } catch {}
       try {
         this.map.setSky({
           'sky-color': st.skyColor,
@@ -927,8 +942,9 @@
     destroy(){
       if(!this.alive)return;
       this.alive=false;this.input.abort();this.observer.disconnect();clearTimeout(this.hold);
+      clearTimeout(this.dayNightTimer);
       document.removeEventListener('visibilitychange',this.onVisibility);
-      if(this.dayNightFrame)try{this.e8?.getNativeContext()?.three?.off('preRender',this.dayNightFrame);}catch{}
+      if(this.cascadeFrame)try{this.e8?.getNativeContext()?.three?.off('preRender',this.cascadeFrame);}catch{}
       this.districtStreets?.destroy();this.districtBuildings?.dispose();
       this.cityStreet?.destroy();this.nativeBoard?.dispose();this.e8?.destroy();
       this.host.remove();this.credit.remove();

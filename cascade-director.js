@@ -6,11 +6,14 @@
 (() => {
   'use strict';
 
+  const WITCH_SPELL = Object.freeze({
+    closeup: 0.72, release: 4.35, board: 4.93, firstHit: 4.97, wave: 1.15, finish: 7.15,
+  });
   const ANOMALIES = Object.freeze({
     meteor: Object.freeze({ id: 'meteor', label: '隕石星爆', duration: 2.60 }),
     lightning: Object.freeze({ id: 'lightning', label: '落雷巡街', duration: 2.20 }),
     ufo: Object.freeze({ id: 'ufo', label: 'UFO 吸盤', duration: 3.00 }),
-    mage: Object.freeze({ id: 'mage', label: '法師召喚', duration: 2.80 }),
+    mage: Object.freeze({ id: 'mage', label: '月蝶女巫', duration: WITCH_SPELL.finish, spell: WITCH_SPELL }),
   });
   const ANOMALY_IDS = Object.freeze(['meteor', 'lightning', 'ufo', 'mage']);
   const THRESHOLDS = Object.freeze({ beginner: 12, intermediate: 24, expert: 30 });
@@ -244,8 +247,8 @@
         // 0.62–1.72s beam sweeps lids upward; straggler holds back +0.34s then spins twice!
         tOpen = node.index === stragglerIndex ? 1.88 : (0.64 + of * 1.02 + rng() * 0.05);
       } else {
-        // mage: 0–1.55s contour rune + 1.55–1.76s breath pause; 1.76–2.22s golden butterflies rise from inside out!
-        tOpen = 1.76 + df * 0.40 + rng() * 0.04;
+        // Hold the glass through the chant and staff release, then resolve each ring of the reveal.
+        tOpen = spec.spell.firstHit + df * spec.spell.wave + rng() * 0.06;
       }
       openTimes.set(node.index, +tOpen.toFixed(3));
     }
@@ -274,6 +277,7 @@
       anomalyId: spec.id,
       label: spec.label,
       duration: spec.duration,
+      spell: spec.spell,
       fxSeed: String(fxSeed),
       originIndex,
       startSeeds,

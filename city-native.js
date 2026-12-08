@@ -539,7 +539,10 @@
       this.wake=()=>{this.last=0; this.map.triggerRepaint();};
       document.addEventListener('visibilitychange',this.wake);
       this.e8.attachEvent('destroy',this.end);
-      this.ready=this.start(assetUrl,skins);
+      // The four districts also await these same assets to borrow the near-view tree.
+      this.detailsReady=new Promise(resolve=>{this.requestDetails=resolve;}).then(()=>
+        this.status==='ready'?this.loadDetails(skins):[]);
+      this.ready=this.start(assetUrl);
     }
     async mount(key,url,marker) {
       const item=new dgModel({assetId:register(url),longitude:anchor[0],latitude:anchor[1],
@@ -559,7 +562,7 @@
       this.models[key]={item,model};
       return model;
     }
-    async start(url,skins) {
+    async start(url) {
       try {
         this.object=await this.mount('street',url,'Roads_crossings_and_sidewalks');
         this.cleanup.push(trimBackdrop(this.object.getObjectByName('Roads_crossings_and_sidewalks')));
@@ -605,23 +608,6 @@
         this.updateActors();
         this.map.triggerRepaint();
         this.onStatus?.('夏綠地街廓已對位','ready');
-        this.detailsReady=Promise.allSettled(sources.map(async ([key,path,marker])=>{
-          const model=await this.mount(key,skins[key] ?? path,marker);
-          if (key==='trees') this.placeTrees(model);
-          if (key==='sedan') this.car.visible=false;
-          if (key==='commuter') {
-            this.walkPhase=model.getObjectByName('MineWalkPhase');
-            commuterPose(model,this.commuterTravel);
-          }
-          this.updateActors();
-          this.map.triggerRepaint();
-        })).then(results=>{
-          results.forEach((result,i)=>{
-            if (result.status==='rejected' && this.status==='ready')
-              console.warn('[E8CityStreet]',sources[i][0],result.reason);
-          });
-          return results.map((r,i)=>({asset:sources[i][0],loaded:r.status==='fulfilled'}));
-        });
         return true;
       } catch(error) {
         if (this.status!=='destroyed') {
@@ -632,6 +618,25 @@
         }
         return false;
       }
+    }
+    async loadDetails(skins) {
+      const results=await Promise.allSettled(sources.map(async ([key,path,marker])=>{
+        const model=await this.mount(key,skins[key] ?? path,marker);
+        if (this.status!=='ready') throw new Error('街廓已關閉');
+        if (key==='trees') this.placeTrees(model);
+        if (key==='commuter') {
+          this.walkPhase=model.getObjectByName('MineWalkPhase');
+          commuterPose(model,this.commuterTravel);
+        }
+        this.updateActors();
+        this.map.triggerRepaint();
+      }));
+      return results.map((result,i)=>{
+        const key=sources[i][0];
+        if (result.status==='rejected' && this.status==='ready')
+          console.warn('[E8CityStreet]',key,result.reason);
+        return {asset:key,loaded:result.status==='fulfilled'};
+      });
     }
     placeTrees(model) {
       // Plant the supplemental row on the park side, leaving crossings and the
@@ -772,13 +777,18 @@
     }
     renderFrame() {
       if (this.status!=='ready') return;
-      const visible=this.map.getZoom()>=this.minZoom;
+      const zoom=this.map.getZoom(), visible=zoom>=this.minZoom, showDetails=visible && zoom>=16;
+      if (showDetails && !document.hidden && this.requestDetails) {
+        this.requestDetails();
+        this.requestDetails=null;
+      }
       const inView=visible && this.map.getBounds().intersects(this.trafficBounds);
       const blastActive=!!(this.blast && !this.reduced && (performance.now()-this.blast.startMs)<2650);
       const animate=(inView || blastActive) && !this.reduced && !document.hidden;
       for (const [key,{model}] of Object.entries(this.models)) {
-        model.visible=visible && (key==='street' || this.map.getZoom()>=16);
+        model.visible=(key==='street')?visible:showDetails;
       }
+      this.car.visible=!showDetails || !this.models.sedan;
       const person=this.models.commuter;
       const walk=!!(animate && person?.model.visible && this.walkPhase);
       if (person && this.walking!==walk) {
@@ -852,6 +862,8 @@
       this.wake();
     }
     release() {
+      this.requestDetails?.();
+      this.requestDetails=null;
       this.context.three.off('preRender',this.frame);
       for (const clean of this.cleanup.splice(0)) clean();
       for (const item of this.items.splice(0)) this.e8.removeItem(item);

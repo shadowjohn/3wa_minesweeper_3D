@@ -217,17 +217,28 @@
         this.onDestroy=()=>this.dispose();
         this.map.on('move',this.onMove);this.map.on('resize',this.onMove);this.e8.attachEvent('destroy',this.onDestroy);
         this.updateLod();
-        if(this.rendered){
-          const url=new URL('street/shopfronts.jpg',document.baseURI).href;
-          this.own(new T.TextureLoader().load(url,tex=>{
-            if(this.disposed)return;
-            tex.colorSpace=T.SRGBColorSpace;
-            glassReflections(glassAtlas.image.getContext('2d'),tex.image);glassAtlas.needsUpdate=true;
-            this.shopMat.map=tex;this.shopMat.color.set(0xffffff);this.shopMat.needsUpdate=true;
-            this.map.triggerRepaint();
-          },undefined,()=>{}));
-        }
       }catch(error){this.dispose();throw error;}
+    }
+    loadShopTexture(){
+      if(this.shopTexture||this.shopTextureAttempted)return;
+      this.shopTextureAttempted=true;
+      const T=this.T,glassAtlas=this.glassMat.map;
+      const url=new URL('street/shopfronts.jpg',document.baseURI).href;
+      const texture=new T.TextureLoader().load(url,tex=>{
+        if(this.disposed)return;
+        tex.colorSpace=T.SRGBColorSpace;
+        glassReflections(glassAtlas.image.getContext('2d'),tex.image);glassAtlas.needsUpdate=true;
+        this.shopMat.map=tex;this.shopMat.color.copy(this.dayColor);this.shopMat.needsUpdate=true;
+        this.setLightingState(this.lightingState);
+        this.map.triggerRepaint();
+      },undefined,()=>{
+        if(this.disposed)return;
+        // Retry on the next close-up visit. Procedural glazing remains visible in the meantime.
+        this.shopTexture=null;
+        this.owned.delete(texture);
+        texture.dispose();
+      });
+      this.shopTexture=this.own(texture);
     }
     own(item){this.owned.add(item);return item;}
     color(hex){
@@ -462,10 +473,19 @@
       // Quantise the focus to avoid regenerating or inspecting blocks every frame.
       // Pitched cameras can see several streets beyond their ground target.
       const near=z>=16.75,step=34,ex=Math.round(east/step),ny=Math.round(north/step);
-      const range=this.map.getCanvas().clientWidth<650?132:195;
+      const narrow=this.map.getCanvas().clientWidth<650;
+      const range=narrow?132:195;
       const steep=this.map.getPitch()>55,bearing=this.map.getBearing()*rad;
       const key=near?[ex,ny,range,steep?Math.round(bearing/(rad*15)):0,Math.round(z*2)].join(','):'distant';
       if(key===this.lodKey)return;this.lodKey=key;
+      if(!near){
+        // Overview renders the district shells; it no longer needs any of the street-level buffers.
+        for(const block of this.blocks.values())this.releaseBlock(block);
+        this.active.clear();
+        this.shopTextureAttempted=false;
+        this.map.triggerRepaint();
+        return;
+      }
       const x=ex*step,y=ny*step;
       const canvas=this.map.getCanvas(),halfFov=Math.tan(this.map.getVerticalFieldOfView()*rad*.5);
       const focal=canvas.clientHeight/(2*halfFov);
@@ -481,23 +501,26 @@
         // Keep one diagonal of slack for the block's own extent, camera
         // quantisation and wide-angle views. Back-facing blocks retain shells.
         const fitsView=!steep || (forward>=-120 && side<=Math.max(0,forward)*horizontalFov+145);
-        const show=near && fitsView && gapX*gapX+gapY*gapY<=range*range;
+        const show=fitsView && gapX*gapX+gapY*gapY<=range*range;
         if(show){
           if(!block.group){block.group=this.buildDetails(block);this.large.add(block.group);}
           block.used=now;block.group.visible=true;this.active.add(block);
         }else if(this.active.delete(block))block.group.visible=false;
       }
       const cached=[...this.blocks.values()].filter(b=>b.group&&!b.group.visible).sort((a,b)=>b.used-a.used);
-      for(const stale of cached.slice(10))this.releaseBlock(stale);
+      for(const stale of cached.slice(narrow?1:3))this.releaseBlock(stale);
+      if(this.active.size)this.loadShopTexture();
       this.map.triggerRepaint();
     }
     releaseBlock(block){
       const group=block.group;if(!group)return;group.removeFromParent();
       for(const mesh of group.children){if(mesh.isInstancedMesh)mesh.dispose();else mesh.geometry.dispose();}
+      group.clear();
       block.group=null;
     }
     setLightingState(state){
       if(this.disposed||!state)return;
+      this.lightingState=state;
       const {nightFactor=0,shopGlow=0,winEarly=0,winMid=0,winLate=0}=state;
       // Darken daytime baked facades smoothly at dusk/night while illuminating staggered windows & shops
       this.shellMat.color.copy(this.dayColor).lerp(this.nightShellColor,nightFactor*.88);
@@ -530,6 +553,8 @@
       if(this.onDestroy)this.e8.detachEvent('destroy',this.onDestroy);
       this.large.removeFromParent();for(const block of this.blocks.values())this.releaseBlock(block);
       for(const resource of this.owned)resource.dispose();
+      this.shopTexture=null;
+      if(this.shopMat)this.shopMat.map=null;
       this.owned.clear();this.active.clear();this.blocks.clear();this.large.clear();this.mask.coordinates.length=0;
     }
   }

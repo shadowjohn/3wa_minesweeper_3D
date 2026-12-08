@@ -2,7 +2,7 @@
    1. meteor    (2.60s) - Glass glint omen -> skyline meteor strike -> BFS star-spark forks -> stardust settle
    2. lightning (2.20s) - Crosswalk omen flash -> sky bolt -> jagged blue-violet BFS arcs -> ion settle
    3. ufo       (3.00s) - Passing ground shadow -> hovering saucer + tractor beam + 2-spin straggler -> warp dot
-   4. mage      (2.80s) - Holographic mage -> outer contour rune closure -> breath pause -> golden light butterflies
+   4. mage      (7.15s) - Witch close-up -> staff release -> sequential butterfly strikes and glass reveal
    All resources are cleanly owned and disposed via dispose(). */
 (() => {
   'use strict';
@@ -10,6 +10,7 @@
   const lerp = (a, b, t) => a + (b - a) * t;
   const smooth = t => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
   const elevation = 22;
+  const witchSpeech = [[0.78, 1.45], [1.85, 2.55], [3.48, 4.18]];
 
   function hashSeed(seed) {
     let h = 2166136261 >>> 0;
@@ -231,37 +232,10 @@
       this.ufoBeam.renderOrder = 11;
       this.root.add(this.ufoBeam);
 
-      // 4) Holographic Mage projection (stylized cloak + pointed hat + glowing staff + arcane sigil ring)
+      // Build the witch on the first full-motion cast, when she will actually be shown.
       this.mageGroup = new T.Group();
-      this.mageGroup.name = 'anomaly-mage-group';
+      this.mageGroup.name = 'anomaly-moonwing-witch';
       this.mageGroup.visible = false;
-      this.mageCloakMat = this.ownMat(new T.MeshBasicMaterial({ color: '#58b4ff', transparent: true, opacity: 0.68, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide }));
-      this.mageGoldMat = this.ownMat(new T.MeshBasicMaterial({ color: '#ffdf78', transparent: true, opacity: 0.92, depthWrite: false, blending: T.AdditiveBlending }));
-      const robeGeo = this.ownGeo(new T.ConeGeometry(11, 28, 12, 1, true));
-      robeGeo.rotateX(Math.PI / 2); robeGeo.translate(0, 0, 14);
-      const headGeo = this.ownGeo(new T.IcosahedronGeometry(3.6, 1));
-      headGeo.translate(0, 0, 30.5);
-      const hatBrimGeo = this.ownGeo(new T.RingGeometry(3.5, 10.5, 14));
-      hatBrimGeo.translate(0, 0, 33.2);
-      const hatConeGeo = this.ownGeo(new T.ConeGeometry(4.6, 12, 10));
-      hatConeGeo.rotateX(Math.PI / 2); hatConeGeo.translate(-0.6, 0, 39.2);
-      const staffGeo = this.ownGeo(new T.CylinderGeometry(0.65, 0.55, 38, 6));
-      staffGeo.rotateX(Math.PI / 2); staffGeo.translate(10.5, 0, 22);
-      const orbGeo = this.ownGeo(new T.IcosahedronGeometry(3.2, 1));
-      orbGeo.translate(10.5, 0, 42.5);
-      const sigilGeo = this.ownGeo(new T.RingGeometry(16, 18.5, 32));
-      sigilGeo.translate(0, 0, 1.5);
-      this.mageSigil = new T.Mesh(sigilGeo, this.mageGoldMat);
-      this.mageGroup.add(
-        new T.Mesh(robeGeo, this.mageCloakMat),
-        new T.Mesh(headGeo, this.mageCloakMat),
-        new T.Mesh(hatBrimGeo, this.mageCloakMat),
-        new T.Mesh(hatConeGeo, this.mageCloakMat),
-        new T.Mesh(staffGeo, this.mageGoldMat),
-        new T.Mesh(orbGeo, this.mageGoldMat),
-        this.mageSigil,
-      );
-      this.mageGroup.renderOrder = 12;
       this.root.add(this.mageGroup);
 
       // 5) Instanced glowing beam/arc/rune bars (used by meteor trails, lightning bolts/forks, and mage rune contours!)
@@ -276,6 +250,175 @@
       const bflyGeo = this.ownGeo(makeButterflyGeo(T));
       this.butterflyMat = this.ownMat(new T.MeshBasicMaterial({ color: '#ffd347', transparent: true, opacity: 0.95, depthWrite: false, side: T.DoubleSide }));
       this.butterflies = this.makeBatch('cascade-light-butterflies', bflyGeo, this.butterflyMat, 220, 12);
+    }
+
+    buildWitch() {
+      const T = this.T;
+      const lit = (color, fill = 0.36) => this.ownMat(new T.MeshLambertMaterial({
+        color, emissive: color, emissiveIntensity: fill, toneMapped: false,
+      }));
+      const ink = this.ownMat(new T.MeshBasicMaterial({ color: '#2c1641', toneMapped: false }));
+      const sphere = this.ownGeo(new T.SphereGeometry(1, 20, 14));
+      const gold = lit('#fac878', 0.55);
+      const coat = lit('#633b92', 0.55);
+      const lilac = lit('#a176cd', 0.52);
+      const hat = lit('#6145a3', 0.57);
+      const plum = lit('#472357', 0.58);
+      const hair = lit('#8e4267', 0.49);
+      const skin = lit('#efae85', 0.67);
+      const blush = lit('#e77e87', 0.69);
+      const ivory = lit('#fff0dc', 0.63);
+      const iris = lit('#50baa7', 0.61);
+      const boot = lit('#4d2a5d', 0.47);
+      const gemMat = this.ownMat(new T.MeshBasicMaterial({ color: '#adffee', toneMapped: false }));
+      const glow = this.ownMat(new T.MeshBasicMaterial({
+        color: '#9df6ef', transparent: true, opacity: 0.18, depthWrite: false,
+        blending: T.AdditiveBlending, toneMapped: false,
+      }));
+      const sigilMat = this.ownMat(new T.MeshBasicMaterial({
+        color: '#ffdb8e', transparent: true, opacity: 0.62, depthWrite: false,
+        blending: T.AdditiveBlending, side: T.DoubleSide, toneMapped: false,
+      }));
+      const child = (parent, geometry, material, x, y, z) => {
+        const mesh = new T.Mesh(geometry, material);
+        mesh.position.set(x, y, z);
+        parent.add(mesh);
+        return mesh;
+      };
+      const oval = (parent, material, x, y, z, sx, sy, sz) => {
+        const m = child(parent, sphere, material, x, y, z);
+        m.scale.set(sx, sy, sz);
+        return m;
+      };
+      const upright = (rTop, rBottom, h, segments = 20) =>
+        this.ownGeo(new T.CylinderGeometry(rTop, rBottom, h, segments).rotateX(Math.PI / 2));
+      const t = this.mageGroup;
+      const body = new T.Group();
+      body.name = 'moonwing-witch-body';
+      t.add(body);
+
+      const dress = child(body, upright(4.7, 10.7, 16), coat, 0, 0, 13.1);
+      dress.scale.y = 0.73;
+      oval(body, plum, 0, -2.45, 19.4, 7.4, 3.7, 12.0);
+      oval(body, lilac, 0, 0, 22.3, 6.05, 4.9, 8.5);
+      const hem = child(body, upright(10.2, 10.9, 0.65), lilac, 0, 0, 5.45);
+      hem.scale.y = 0.73;
+      const belt = child(body, upright(6.15, 6.05, 1.52), plum, 0, 0, 18.9);
+      belt.scale.y = 0.80;
+      oval(body, gold, 0, 5.15, 19.0, 1.51, 0.55, 1.44);
+      for (const s of [-1, 1]) {
+        oval(body, ivory, s * 3.05, 0.1, 5.65, 1.55, 1.53, 3.75);
+        oval(body, boot, s * 3.05, 0.96, 2.8, 2.04, 3.28, 2.15);
+        oval(body, ivory, s * 2.62, 4.0, 27.2, 2.65, 0.92, 1.5).rotation.y = s * 0.35;
+      }
+      oval(body, gold, 0, 5.0, 26.4, 1.0, 0.52, 1.0);
+      oval(body, skin, 0, 0, 29.2, 2.45, 2.6, 3.7);
+
+      const head = new T.Group();
+      head.name = 'witch-face';
+      head.position.z = 34.9;
+      body.add(head);
+      oval(head, plum, 0, -2.25, 0.75, 8.25, 5.98, 8.45);
+      oval(head, skin, 0, 0.68, 0.0, 7.22, 6.0, 6.9);
+      for (const s of [-1, 1]) {
+        oval(head, hair, s * 5.55, -0.36, -0.6, 2.82, 4.60, 6.40).rotation.y = s * 0.16;
+        oval(head, skin, s * 7.06, 0.6, -0.7, 1.28, 1.27, 1.72);
+        oval(head, gold, s * 7.60, 1.35, -2.03, 0.60, 0.64, 0.79);
+        oval(head, blush, s * 4.48, 5.30, -1.67, 1.43, 0.50, 0.69).rotation.z = -s * 0.35;
+        for (let f = 0; f < 3; f++) {
+          oval(head, hair, s * (3.42 + f * 0.54), 5.96 - f * 0.16, -1.38 - f * 0.14, 0.11, 0.09, 0.11);
+        }
+      }
+      for (const [x, y, z, sx, sz, lean] of [
+        [-4.9, 3.75, 3.8, 2.1, 3.75, -0.55],
+        [-2.65, 4.75, 4.65, 3.6, 2.0, -0.53],
+        [0.34, 4.65, 5.0, 3.7, 1.68, -0.45],
+        [3.62, 3.62, 4.33, 2.88, 2.07, 0.77],
+      ]) oval(head, hair, x, y, z, sx, 2.13, sz).rotation.y = lean;
+
+      const eyes = [];
+      for (const s of [-1, 1]) {
+        const eye = new T.Group();
+        eye.position.set(s * 2.75, 6.12, 0.73);
+        eye.rotation.y = s * 0.15;
+        head.add(eye);
+        oval(eye, ink, 0, 0, 0.12, 1.58, 0.59, 1.89);
+        oval(eye, ivory, 0, 0.34, 0, 1.45, 0.38, 1.71);
+        oval(eye, iris, -0.12, 0.70, 0.01, 0.97, 0.23, 1.28);
+        oval(eye, ink, -0.16, 0.91, 0.08, 0.54, 0.12, 0.86);
+        oval(eye, ivory, -0.44, 1.04, 0.62, 0.36, 0.11, 0.38);
+        oval(eye, ivory, 0.25, 1.01, -0.47, 0.15, 0.08, 0.19);
+        oval(head, plum, s * 2.87, 6.10, 3.01, 1.42, 0.30, 0.33).rotation.y = s * 0.10;
+        eyes.push(eye);
+      }
+      oval(head, skin, 0, 6.58, -0.78, 0.92, 0.82, 0.79);
+      const mouth = new T.Group();
+      mouth.position.set(0, 6.28, -2.75);
+      head.add(mouth);
+      oval(mouth, ink, 0, 0, 0, 1.43, 0.25, 0.64);
+      oval(mouth, blush, 0, 0.22, -0.22, 0.87, 0.07, 0.22);
+
+      const brim = oval(head, hat, -0.75, -0.52, 6.2, 13.3, 8.55, 0.91);
+      brim.rotation.y = -0.09;
+      oval(head, gold, -0.88, -0.52, 6.37, 12.8, 8.49, 0.31).rotation.y = -0.09;
+      // A continuous curved cap avoids the hard seams of stacked primitives.
+      const capRings = [
+        [6.24, 8.7, -0.75], [7.75, 8.15, -0.82], [11.0, 6.85, -1.45],
+        [14.02, 5.08, -2.57], [16.92, 3.35, -4.25], [18.65, 2.0, -6.28],
+        [19.52, 0.95, -8.18], [19.36, 0.03, -9.75],
+      ];
+      const capVertices = [], capIndices = [], capSides = 28;
+      for (const [z, radius, x] of capRings) {
+        for (let i = 0; i < capSides; i++) {
+          const angle = i * Math.PI * 2 / capSides;
+          capVertices.push(x + radius * Math.cos(angle), -0.72 + radius * 0.80 * Math.sin(angle), z);
+        }
+      }
+      for (let row = 0; row < capRings.length - 1; row++) {
+        for (let i = 0; i < capSides; i++) {
+          const a = row * capSides + i, b = row * capSides + (i + 1) % capSides;
+          capIndices.push(a, b, a + capSides, b, b + capSides, a + capSides);
+        }
+      }
+      const cap = new T.BufferGeometry();
+      cap.setAttribute('position', new T.Float32BufferAttribute(capVertices, 3));
+      cap.setIndex(capIndices);
+      cap.computeVertexNormals();
+      child(head, this.ownGeo(cap), hat, 0, 0, 0);
+      const band = child(head, upright(8.29, 8.71, 1.65, 28), plum, -0.83, -0.72, 7.2);
+      band.scale.y = 0.802;
+      const clasp = child(head, this.ownGeo(new T.TorusGeometry(1.04, 0.35, 8, 18)), gold, 1.82, 5.96, 8.03);
+      clasp.rotation.x = Math.PI / 2;
+      oval(head, gemMat, 1.82, 6.24, 8.04, 0.54, 0.30, 0.57);
+
+      const staffArm = new T.Group();
+      staffArm.position.set(4.9, -0.32, 25.82);
+      body.add(staffArm);
+      oval(staffArm, coat, 3.13, 0.15, -2.16, 4.35, 2.35, 2.72).rotation.y = 0.58;
+      oval(staffArm, lilac, 6.63, 0.65, -3.21, 2.78, 1.75, 1.82);
+      oval(staffArm, skin, 8.77, 1.17, -2.99, 1.54, 1.35, 1.36);
+      const staff = new T.Group();
+      staff.position.set(8.98, 1.34, -3.18);
+      staffArm.add(staff);
+      child(staff, upright(0.61, 0.43, 24, 10), boot, 0, 0, 1.4);
+      for (const z of [-8.1, 2.7, 10.06]) {
+        child(staff, upright(0.79, 0.79, 0.62, 12), gold, 0, 0, z);
+      }
+      const moon = child(staff, this.ownGeo(new T.TorusGeometry(3.25, 0.64, 8, 26, Math.PI * 1.62)), gold, 0, 0, 14.5);
+      moon.rotation.set(Math.PI / 2, 0, -0.55);
+      const gem = child(staff, this.ownGeo(new T.OctahedronGeometry(1.83)), gemMat, 0.34, 0.20, 14.5);
+      const halo = oval(staff, glow, 0.34, 0.20, 14.5, 2.45, 2.45, 2.45);
+      const freeArm = new T.Group();
+      freeArm.position.set(-4.4, 0.35, 25.86);
+      body.add(freeArm);
+      oval(freeArm, coat, -2.70, 0.48, -2.04, 3.72, 2.18, 2.68).rotation.y = -0.61;
+      oval(freeArm, lilac, -4.85, 1.32, -3.81, 2.22, 1.58, 1.70);
+      oval(freeArm, skin, -6.5, 2.03, -3.50, 1.40, 1.35, 1.38);
+      const sigil = child(t, this.ownGeo(new T.RingGeometry(14.9, 15.65, 40)), sigilMat, 0, 0, 0.2);
+      sigil.renderOrder = 12;
+      const innerSigil = child(t, this.ownGeo(new T.RingGeometry(12.75, 12.97, 36)), sigilMat, 0, 0, 0.15);
+      innerSigil.renderOrder = 12;
+      this.witch = { head, eyes, mouth, staffArm, staff, freeArm, gem, halo, glow, sigilMat };
     }
 
     cellPos(index) {
@@ -327,12 +470,13 @@
       // Precompute golden butterflies for mage anomaly (scaled down on mobile!)
       const bflyList = [];
       if (plan.anomalyId === 'mage' && !reduced && !winGlint) {
+        if (!this.witch) this.buildWitch();
         const perCell = mobile ? 2 : 4;
         const maxBfly = mobile ? 72 : 190;
         const nodes = plan.orderedNodes || [];
         for (const node of nodes) {
           const cp = this.cellPos(node.index);
-          const tOpen = plan.openTimes.get(node.index) ?? 1.78;
+          const tOpen = plan.openTimes.get(node.index) ?? plan.spell.firstHit;
           for (let k = 0; k < perCell && bflyList.length < maxBfly; k++) {
             const ang = rng() * Math.PI * 2;
             bflyList.push({
@@ -498,7 +642,7 @@
       } else if (plan.anomalyId === 'ufo') {
         this.drawUfo(sec, origin, cCenter, unit, night, a);
       } else {
-        this.drawMage(sec, origin, cCenter, unit, night, a);
+        this.drawMage(sec, origin, unit, a);
       }
 
       if (this.butterflies.count > this.peakButterflies) this.peakButterflies = this.butterflies.count;
@@ -736,27 +880,42 @@
       }
     }
 
-    drawMage(sec, origin, cCenter, unit, night, a) {
+    drawMage(sec, origin, unit, a) {
       const plan = a.plan;
-      // 0–2.65s: Holographic Mage projection above origin cell + rotating arcane sigil
-      if (sec < 2.68) {
-        const mIn = smooth(sec / 0.42);
-        const mOut = 1 - smooth((sec - 2.08) / 0.58);
-        const env = mIn * mOut;
-        this.mageGroup.visible = env > 0.02;
-        this.mageGroup.position.set(origin.x, origin.y, 4 + Math.sin(sec * 3.2) * 2.2 + (1 - mOut) * 16);
-        this.mageGroup.rotation.z = sec * 0.45;
-        this.mageGroup.scale.setScalar(clamp(unit * 0.015, 0.85, 1.55) * (0.75 + 0.25 * mIn));
-        this.mageSigil.rotation.z = -sec * 1.8;
-        this.mageCloakMat.opacity = env * (0.65 + 0.22 * night);
-        this.mageGoldMat.opacity = env * (0.92 + 0.15 * night);
+      const { closeup, release, firstHit, finish } = plan.spell;
+      const witch = this.witch;
+      const enter = smooth(sec / 0.30);
+      const leave = smooth((sec - release - 0.16) / 0.55);
+      if (enter > 0.01 && leave < 1) {
+        const charge = smooth((sec - closeup) / (release - closeup - 0.09));
+        const strike = smooth((sec - release + 0.11) / 0.28);
+        const speech = witchSpeech.find(([inAt, outAt]) => sec >= inAt && sec < outAt);
+        const talking = speech ? 0.30 + 0.59 * Math.abs(Math.sin((sec - speech[0]) * 17)) : 0;
+        const blink = 1 - 0.88 * Math.max(0, 1 - Math.abs(sec - 1.70) / 0.075, 1 - Math.abs(sec - 3.07) / 0.075);
+        const bodyScale = clamp(unit * 0.012, 0.75, 1.08);
+        this.mageGroup.visible = true;
+        this.mageGroup.position.set(origin.x, origin.y, 4 + 0.74 * Math.sin(sec * 4) + 15 * leave);
+        // The board's local +X is west and +Y is south; the face is modeled toward +Y.
+        this.mageGroup.rotation.z = -this.board.map.getBearing() * Math.PI / 180 + 0.12;
+        this.mageGroup.scale.setScalar(bodyScale * (0.82 + 0.18 * enter) * (1 - leave * 0.88));
+        witch.head.rotation.set(0.10 + 0.06 * Math.sin(sec * 5) - 0.12 * strike, -0.08 + 0.12 * charge, 0.07 * Math.sin(sec * 2));
+        for (const eye of witch.eyes) eye.scale.z = blink;
+        witch.mouth.scale.set(1 - 0.27 * talking, 1, 0.39 + 1.22 * talking + 0.32 * strike);
+        witch.staffArm.rotation.set(0.07 + 0.37 * strike, -0.19 - 0.43 * charge + 0.56 * strike, 0.04 + charge * 0.13);
+        witch.staff.rotation.set(-0.03 + strike * 0.67, 0.36 - charge * 0.25 + strike * 0.34, 0);
+        witch.freeArm.rotation.set(0.04 + strike * 0.42, 0.23 + charge * 0.46, -0.08 - 0.21 * strike);
+        witch.gem.rotation.set(sec * 1.5, sec * 0.94, sec * 2.5);
+        witch.gem.scale.setScalar(0.65 + 0.53 * charge + 0.54 * strike);
+        witch.halo.scale.setScalar(2.34 + 1.95 * charge + 3.9 * strike);
+        witch.glow.opacity = (0.15 + 0.22 * charge + 0.23 * strike) * (1 - leave);
+        witch.sigilMat.opacity = (0.53 + 0.22 * charge) * enter * (1 - leave);
       }
-      // 0.12–2.25s: Luminous golden rune strokes trace strictly along outer contourLoops!
+      // The contour charges during the close-up, but no cell receives an impact yet.
       const totalSegs = a.contourPts.length;
-      if (totalSegs > 0 && sec >= 0.10 && sec < 2.35) {
-        const drawProg = clamp((sec - 0.10) / 1.42, 0, 1);
-        const pausePulse = (sec >= 1.52 && sec <= 1.78) ? (1.0 + 0.35 * Math.sin((sec - 1.52) / 0.26 * Math.PI)) : 1.0;
-        const fade = 1 - smooth((sec - 1.88) / 0.46);
+      if (totalSegs > 0 && sec >= 0.10 && sec < firstHit + 0.53) {
+        const drawProg = clamp((sec - 0.10) / (release - 0.24), 0, 1);
+        const pausePulse = 1 + 0.38 * Math.sin(Math.PI * smooth((sec - release + 0.39) / 0.74));
+        const fade = 1 - smooth((sec - firstHit) / 0.53);
         this.beamBarMat.color.set('#ffd966');
         this.beamBarMat.opacity = clamp(fade * 0.96, 0.05, 1.0);
         this.sparkMat.color.set('#fff3b0');
@@ -775,9 +934,20 @@
           }
         }
       }
-      // 1.76–2.80s: Golden 3D light butterflies rise from inside out & drift clear of frontier numbers!
-      if (sec >= 1.74 && a.bflyList.length) {
-        const globalFade = 1 - smooth((sec - 2.38) / 0.42);
+      // A short hit flash uses the same start time as each tile's split.
+      if (sec >= firstHit) {
+        this.sparkMat.color.set('#fff2b2');
+        this.sparkMat.opacity = 0.91;
+        for (const node of plan.orderedNodes) {
+          const age = sec - plan.openTimes.get(node.index);
+          if (age < 0 || age > 0.24) continue;
+          const { x, y } = this.cellPos(node.index);
+          const pulse = Math.sin(Math.PI * (0.13 + age / 0.30)) * clamp(unit * 0.13, 3.8, 15.0);
+          this.place(this.sparks, x, y, 3.0 + 20 * age, pulse, pulse, pulse * 0.55);
+        }
+      }
+      if (sec >= firstHit && a.bflyList.length) {
+        const globalFade = 1 - smooth((sec - finish + 0.65) / 0.63);
         this.butterflyMat.opacity = clamp(globalFade * 0.96, 0.05, 0.96);
         for (const bf of a.bflyList) {
           const age = sec - bf.t0;

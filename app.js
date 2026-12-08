@@ -11,13 +11,19 @@
   let markMode = false, planar = false, street = false, transition = 0;
   let gainTimeout, resultTimeout, shakeDelayTimer, shakeClearTimer;
   let sessionEnded = false, roundToken = 1, roundCount = 1, lastRestartMs = 0;
+  let victoryRequested = false;
   let shakeEnabled = params.get('shake') !== '0' && params.get('shake') !== 'false';
   const shell = document.querySelector('.game-shell');
-  const motion = params.get('motion') ?? (homeOpening ? 'full' : 'system');
+  const requestedMotion = params.get('motion');
+  const motion = requestedMotion ?? (homeOpening ? 'full' : 'system');
   const fullMotion = motion === 'full';
   const reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const isReducedMotion = () => motion === 'reduce' || (!fullMotion && !!reducedMotionQuery?.matches);
+  const staticVictory = requestedMotion === 'reduce';
   const sound = new MineSound({ fxSeed });
+  const victory = new MineVictoryFx(el('victory-fx'), () => {
+    el('victory-skip').hidden = true;
+  }, (kind, pan) => sound.firework(kind, pan));
   const cascade = window.CascadeDirector ? new window.CascadeDirector({ fxSeed, firstAnomaly: homeOpening ? 'mage' : null }) : null;
   // Install before the map's capture-phase input so even the first flip can sound.
   const primeSound = event => {
@@ -49,6 +55,18 @@
     if (el('skip-cascade')) el('skip-cascade').hidden = true;
     sound.stop();
     return true;
+  }
+
+  function showVictoryFireworks() {
+    const playing = victoryRequested && !document.hidden && (victory.running || victory.start());
+    el('victory-skip').hidden = !playing;
+    el('victory-still').hidden = playing;
+  }
+
+  function suspendVictory() {
+    victory.stop();
+    if (victoryRequested) el('victory-still').hidden = false;
+    sound.stop();
   }
   const formatTime = seconds => String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
 
@@ -91,15 +109,24 @@
   }
 
   function finish(token = roundToken) {
+    if (token !== roundToken || !sessionEnded) return;
     clearTimeout(resultTimeout);
     resultTimeout = null;
-    if (token !== roundToken || !sessionEnded) return;
     clearBlastUi();
-    if (game.status === 'lost') shell?.classList.add('is-blast-static');
+    const won = game.status === 'won';
+    if (!won) shell?.classList.add('is-blast-static');
     el('skip').hidden = true;
-    el('result-title').textContent = game.status === 'won' ? '全部安全格已揭開' : '踩到地雷';
-    el('result-detail').textContent = game.score + ' 分 · ' + game.safeOpened + ' 格 · ' + formatTime(game.elapsed);
-    el('result').hidden = false;
+    if (won) showVictoryFireworks();
+    el('result-title').textContent = won ? '勝利！' : '踩到地雷';
+    const time = formatTime(game.elapsed);
+    el('result-detail').textContent = game.score + ' 分 · ' + game.safeOpened + (won ? ' / ' + game.safeCount + ' 格' : ' 格 · ' + time);
+    el('result-time-wrap').hidden = !won;
+    el('result-time').textContent = time;
+    el('result-time').dateTime = 'PT' + game.elapsed + 'S';
+    const result = el('result');
+    result.classList.toggle('is-victory', won);
+    result.classList.toggle('is-reduced', staticVictory);
+    result.hidden = false;
     // Focus primary action ("重新開始") so keyboard Enter immediately opens a new game
     if (!el('help').open) {
       try { el('result-restart').focus({ preventScroll: true }); } catch {}
@@ -147,18 +174,19 @@
       sessionEnded = true;
       const endToken = roundToken;
       if (game.status === 'won') {
-        sound.win();
-        status('城市棋盤已清空');
+        victoryRequested = !staticVictory;
+        if (!document.hidden) sound.win();
+        status('勝利！全部安全格已揭開');
+        finish(endToken);
       } else {
         sound.impact(change.hit ?? index);
         status('棋盤觸雷');
-      }
-      if (planar) finish(endToken);
-      else {
-        el('skip').hidden = false;
-        if (game.status === 'lost') triggerBlastUi(endToken);
-        const waitMs = game.status === 'lost' ? (reduced ? 760 : 2420) : 680;
-        resultTimeout = setTimeout(() => finish(endToken), waitMs);
+        if (planar) finish(endToken);
+        else {
+          el('skip').hidden = false;
+          triggerBlastUi(endToken);
+          resultTimeout = setTimeout(() => finish(endToken), reduced ? 760 : 2420);
+        }
       }
     }
   }
@@ -251,6 +279,9 @@
     clearTimeout(resultTimeout);
     resultTimeout = null;
     clearBlastUi();
+    victoryRequested = false;
+    victory.stop();
+    el('victory-still').hidden = true;
     sound.stop();
     world.skip();
     sessionEnded = false;
@@ -298,6 +329,11 @@
     if (planar) usePlanar(false);
     world.home();
     status('台中棋盤全景');
+  };
+  el('victory-skip').onclick = () => {
+    victoryRequested = false;
+    victory.stop();
+    sound.stop();
   };
   el('skip').onclick = () => { world.skip(); sound.stop(); clearBlastUi(); finish(roundToken); };
   if (el('skip-cascade')) {
@@ -382,6 +418,7 @@
     if (event.key !== 'Escape') return;
     if (el('help').open) { el('help').open = false; el('help').querySelector('summary').focus(); }
     else if (street) leaveStreet();
+    else if (victory.running) el('victory-skip').click();
     else if (planar) usePlanar(false);
     else if (world.isCascadeActive()) { cancelSafeCascade(true); status('已接管鏡頭'); }
     else if (!el('skip').hidden) el('skip').click();
@@ -390,8 +427,16 @@
     if (el('help').open && !el('help').contains(event.target)) el('help').open = false;
   }, true);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) sound.stop();
-    else if (sessionEnded && el('result').hidden && resultTimeout === null) finish(roundToken);
+    if (document.hidden) {
+      suspendVictory();
+      return;
+    }
+    if (sessionEnded && el('result').hidden && resultTimeout === null) finish(roundToken);
+    else if (victoryRequested) showVictoryFireworks();
+  });
+  window.addEventListener('pagehide', suspendVictory);
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && victoryRequested && !document.hidden) showVictoryFireworks();
   });
   setInterval(() => {
     if (game.status === 'playing' && !document.hidden) el('clock').textContent = formatTime(game.elapsed);
@@ -403,11 +448,12 @@
     getWorld: () => world,
     getSound: () => sound,
     getCascade: () => cascade,
+    getVictory: () => victory.diagnostics(),
     getState: () => ({
       roundToken, roundCount, sessionEnded, planar, street,
       shakeEnabled, reducedMotion: isReducedMotion(),
       resultVisible: !el('result').hidden,
-      skipVisible: !el('skip').hidden,
+      skipVisible: !el('skip').hidden || !el('victory-skip').hidden,
       skipCascadeVisible: !!(el('skip-cascade') && !el('skip-cascade').hidden),
       cascadeActive: world.isCascadeActive(),
       shakeActive: !!shell?.classList.contains('is-blast-shake'),

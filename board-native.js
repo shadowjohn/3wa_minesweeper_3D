@@ -646,9 +646,9 @@
         };
       }
       this.flagPole=this.batch('flag-poles',cube,basic({color:'#f2e6c4'}),n,5);
-      const flagGeo=this.geometry(new T.ExtrudeGeometry(polygon(T,[[0,0],[.68,-.20],[0,-.42]]),
+      const flagGeo=this.geometry(new T.ExtrudeGeometry(polygon(T,[[0,0],[.75,0],[.57,-.255],[.75,-.51],[0,-.51]]),
         {depth:.045,bevelEnabled:false}));
-      this.pennants=this.batch('flag-pennants',flagGeo,basic({color:'#f05136',side:T.DoubleSide}),n,5);
+      this.pennants=this.batch('flag-pennants',flagGeo,basic({color:'#ff5c45',side:T.DoubleSide}),n,5);
       this.borders();
       this.makeImpact();
       if(window.MineCascadeFx)this.cascadeFx=new window.MineCascadeFx(this);
@@ -1383,10 +1383,12 @@
       this.place(item.body,c.x,c.y,z+.28,k,k,thick,yaw);
     }
     markers(c) {
-      const k=this.unit*.64;
-      this.place(this.flagPole,c.x,c.y,.65+k*.38,k*.052,k*.052,k*.80);
-      // Two-sided folded pennant on a vertical staff, readable from oblique and top views.
-      this.place(this.pennants,c.x,c.y,1+k*.76,k,k,k,0,Math.PI*.31,0);
+      const poleX=c.x-this.unit*.19;
+      const poleHeight=this.unit*.58;
+      const pennantSize=this.unit*.88;
+      this.place(this.flagPole,poleX,c.y,.65+poleHeight*.5,this.unit*.041,this.unit*.041,poleHeight);
+      // Offset the staff so the wider pennant stays within its cell.
+      this.place(this.pennants,poleX,c.y,.65+poleHeight,pennantSize,pennantSize,this.unit*.64,0,Math.PI*.31,0);
     }
     drawBoard(now) {
       for(const m of this.dynamic)m.count=0;

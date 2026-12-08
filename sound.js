@@ -86,6 +86,7 @@
       this.pending = null;
       this.peakVoices = 0;
       this.lastCueSummary = null;
+      this.fireworkCues = { launch: 0, burst: 0 };
       const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
       const initialPack = (pack ?? params?.get('soundPack') ?? 'A').toUpperCase();
       this.packId = PACKS[initialPack] ? initialPack : 'A';
@@ -181,14 +182,22 @@
       return true;
     }
 
-    voice(source, endNode, when, duration, volume, priority = 1, attack = 0.004) {
+    voice(source, endNode, when, duration, volume, priority = 1, attack = 0.004, offset = 0, tail = null, pan = 0) {
       if (!this.enforceVoiceCap(priority)) return false;
       const env = this.context.createGain();
       const safeVol = Math.max(0.0005, Math.min(0.85, volume));
       env.gain.setValueAtTime(0.0001, when);
       env.gain.exponentialRampToValueAtTime(safeVol, when + attack);
+      if (tail !== null && duration - tail > attack) env.gain.setValueAtTime(safeVol, when + duration - tail);
       env.gain.exponentialRampToValueAtTime(0.0001, when + duration);
-      endNode.connect(env).connect(this.limiter);
+      endNode.connect(env);
+      const stereo = pan ? this.context.createStereoPanner?.() : null;
+      if (stereo) {
+        stereo.pan.setValueAtTime(pan, when);
+        env.connect(stereo).connect(this.limiter);
+      } else {
+        env.connect(this.limiter);
+      }
       this.sources.add(source);
       this.voiceMeta.set(source, { priority, when });
       if (this.sources.size > this.peakVoices) this.peakVoices = this.sources.size;
@@ -198,21 +207,23 @@
         try { source.disconnect(); } catch {}
         try { endNode.disconnect(); } catch {}
         try { env.disconnect(); } catch {}
+        try { stereo?.disconnect(); } catch {}
       };
-      source.start(when);
+      if (offset > 0) source.start(when, offset);
+      else source.start(when);
       source.stop(when + duration + 0.018);
       return true;
     }
 
-    tone(when, frequency, tail, duration, volume, type = 'sine', priority = 1, attack = 0.004) {
+    tone(when, frequency, tail, duration, volume, type = 'sine', priority = 1, attack = 0.004, pan = 0) {
       const osc = this.context.createOscillator();
       osc.type = type;
       osc.frequency.setValueAtTime(Math.max(20, frequency), when);
       osc.frequency.exponentialRampToValueAtTime(Math.max(20, tail), when + duration);
-      return this.voice(osc, osc, when, duration, volume, priority, attack);
+      return this.voice(osc, osc, when, duration, volume, priority, attack, 0, null, pan);
     }
 
-    grain(when, pitch, tail, duration, volume, type = 'bandpass', q = 2.4, priority = 1, attack = 0.002) {
+    grain(when, pitch, tail, duration, volume, type = 'bandpass', q = 2.4, priority = 1, attack = 0.002, pan = 0) {
       const source = this.context.createBufferSource();
       source.buffer = this.noise;
       const filter = this.context.createBiquadFilter();
@@ -221,7 +232,7 @@
       filter.frequency.setValueAtTime(Math.max(40, pitch), when);
       filter.frequency.exponentialRampToValueAtTime(Math.max(40, tail), when + duration);
       source.connect(filter);
-      return this.voice(source, filter, when, duration, volume, priority, attack);
+      return this.voice(source, filter, when, duration, volume, priority, attack, 0, null, pan);
     }
 
     // Crisp tempered-glass crack aligned with 0ms reveal + staggered shard drop clinks (120-360ms).
@@ -424,6 +435,17 @@
         this.tone(now + 2.22, 620 * pitch, 1860 * pitch, 0.24, 0.28, 'sine', 2, 0.004);
         // Warp-away shrink blip (2.52s)
         this.tone(now + 2.52, 1320 * pitch, 2640 * pitch, 0.18, 0.18, 'sine', 2, 0.004);
+      } else if (anomalyId === 'mage' && plan?.spell) {
+        const { release, firstHit } = plan.spell;
+        this.playWitchChant(now, release);
+        this.tone(now, 293.7 * pitch, 329.6 * pitch, .66, .105, 'sine', 2, .12);
+        this.grain(now + release, 1700, 480, .26, .13, 'bandpass', 1.45, 2, .016);
+        const bloom = [523, 659, 784, 1046, 1318, 1568];
+        for (let i = 0; i < bloom.length; i++) {
+          const dt = firstHit + i * .16;
+          const f = bloom[i] * pitch;
+          this.tone(now + dt, f, f * 1.01, .34, .19 * (1 - i * .08), 'sine', 2, .004);
+        }
       } else {
         // mage: 0–0.55s swelling ethereal chant -> 0.55–1.50s rune harp arpeggio -> 1.52–1.76s HUSHED HALF-BEAT -> 1.78s golden butterfly bell bloom!
         this.tone(now, 261.6 * pitch, 293.7 * pitch, 0.62, 0.18, 'sine', 2, 0.14);
@@ -446,19 +468,96 @@
       this.lastCueSummary.peakVoices = this.peakVoices;
     }
 
+    async playWitchChant(when, release) {
+      const ctx = this.context;
+      this.chantRequest?.abort();
+      const request = new AbortController();
+      this.chantRequest = request;
+      try {
+        let buffer = this.chantCache?.context === ctx ? this.chantCache.buffer : null;
+        if (!buffer) {
+          const url = new URL('art/witch-chant-preview.mp3', document.baseURI);
+          const response = await fetch(url, { signal: request.signal });
+          if (!response.ok) return;
+          buffer = await ctx.decodeAudioData(await response.arrayBuffer());
+          if (request.signal.aborted) return;
+          this.chantCache = { context: ctx, buffer };
+        }
+        if (!this.enabled || ctx.state !== 'running' || this.context !== ctx || request.signal.aborted) return;
+        const offset = Math.max(0, ctx.currentTime - when);
+        if (offset > .6) return;
+        const audible = Math.min(buffer.duration, release);
+        if (audible <= offset + .025) return;
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        this.voice(source, source, Math.max(when, ctx.currentTime), audible - offset, .64, 4, .012, offset, .11);
+      } catch {
+        // The synthesized spell cue still plays if the voice preview cannot load.
+      } finally {
+        if (this.chantRequest === request) this.chantRequest = null;
+      }
+    }
+
+    cheer(when, pitch, duration, volume) {
+      const ctx = this.context;
+      const source = ctx.createOscillator();
+      const vowel = ctx.createBiquadFilter();
+      source.type = 'sawtooth';
+      source.frequency.setValueAtTime(pitch, when);
+      source.frequency.exponentialRampToValueAtTime(pitch * 1.55, when + duration * .40);
+      source.frequency.exponentialRampToValueAtTime(pitch * .98, when + duration);
+      vowel.type = 'bandpass';
+      vowel.Q.value = 1.3;
+      vowel.frequency.setValueAtTime(610, when);
+      vowel.frequency.exponentialRampToValueAtTime(1040, when + duration * .4);
+      vowel.frequency.exponentialRampToValueAtTime(480, when + duration);
+      source.connect(vowel);
+      this.voice(source, vowel, when, duration, volume, 3, .075, 0, .38);
+    }
+
     win() {
-      const p = this.pack;
       this.lastCueSummary = { pack: this.packId, event: 'win', activeVoices: this.sources.size, peakVoices: this.peakVoices };
       if (!this.canPlay(() => this.win())) return;
+      this.fireworkCues = { launch: 0, burst: 0 };
       const now = this.context.currentTime;
       [392, 494, 587, 784].forEach((note, i) => {
-        this.tone(now + i * 0.115, note, note, 0.26, 0.36, 'triangle', 2, 0.004);
-        this.tone(now + i * 0.115 + 0.012, note * 2, note * 2, 0.16, 0.12, 'sine', 1, 0.003);
+        const at = now + .07 + i * .115;
+        this.tone(at, note, note, .28, .24, 'triangle', 3, .008);
+        this.tone(at + .012, note * 2, note * 2, .17, .075, 'sine', 2, .005);
       });
+      this.cheer(now + .10, 247, .77, .19);
+      this.cheer(now + .19, 337, .88, .16);
+      this.cheer(now + .39, 278, .68, .13);
+      [0.21, .32, .44, .54, .66, .82].forEach((at, i) => {
+        this.grain(now + at, 1550 + i * 160, 640, .08, .20 - i * .014, 'bandpass', .9, 2);
+      });
+      this.lastCueSummary.activeVoices = this.sources.size;
+      this.lastCueSummary.peakVoices = this.peakVoices;
+    }
+
+    firework(kind, pan = 0) {
+      // Cue times come from the visible rocket. An inactive audio context must not queue old launches.
+      if (!this.enabled || this.context?.state !== 'running' || (kind !== 'launch' && kind !== 'burst')) return false;
+      const now = this.context.currentTime;
+      const pitch = .94 + this.rng() * .12;
+      const balance = Number.isFinite(pan) ? Math.max(-.72, Math.min(.72, pan * .72)) : 0;
+      let started;
+      if (kind === 'launch') {
+        started = this.tone(now, 300 * pitch, 1990 * pitch, .66, .17, 'sine', 2, .025, balance);
+        started = this.grain(now, 580 * pitch, 3750 * pitch, .68, .24, 'bandpass', 3.0, 2, .032, balance) || started;
+      } else {
+        started = this.grain(now, 1580 * pitch, 330 * pitch, .31, .43, 'lowpass', .84, 3, .002, balance);
+        started = this.tone(now, 139 * pitch, 48 * pitch, .26, .29, 'sine', 3, .003, balance) || started;
+        started = this.grain(now + .035, 4350 * pitch, 1240 * pitch, .30, .26, 'bandpass', 1.2, 2, .004, balance) || started;
+      }
+      if (started) this.fireworkCues[kind]++;
+      return started;
     }
 
     stop() {
       this.pending = null;
+      this.chantRequest?.abort();
+      this.chantRequest = null;
       for (const source of [...this.sources]) {
         try { source.stop(); } catch { /* Source already ended. */ }
         this.sources.delete(source);
@@ -477,6 +576,7 @@
         activeVoices: this.sources.size,
         peakVoices: this.peakVoices,
         maxVoices: MAX_VOICES,
+        fireworkCues: { ...this.fireworkCues },
         lastCueSummary: this.lastCueSummary
       };
     }
