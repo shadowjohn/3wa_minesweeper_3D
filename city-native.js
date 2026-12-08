@@ -72,7 +72,37 @@
     v.x+=v.dir*(v.speed===0&&available<=step+.015?available:step);
     if(v.clear>=0 && v.dir*(v.x-route[v.clear].x)>route[v.clear].half+v.front)v.clear=-1;
     const end=v.cross?114:175;
-    if(Math.abs(v.x)>end){v.x=wrap(v.x+end,2*end)-end;v.clear=-1;}
+    const minMain = -195; // Past Huilai Rd (-93.475), vehicles turn along Huilai Rd rather than entering the Theater plaza.
+    if(v.cross){
+      if(Math.abs(v.x)>end){v.x=wrap(v.x+end,2*end)-end;v.clear=-1;}
+    }else{
+      if(v.x>end){v.x=minMain;v.clear=-1;}
+      else if(v.x<minMain){v.x=end;v.clear=-1;}
+    }
+  }
+  function mainRoadPose(v, baseYaw) {
+    // At the Huilai Rd Sec. 2 T-junction (x = -93.475), turn vehicles cleanly onto
+    // Huilai Rd (north/south along local Z) so no vehicle ever crosses the Theater plaza.
+    const jx = junctions[0].x;
+    const turnStart = jx + 5.6;
+    if (v.x >= turnStart) return { x: v.x, z: v.lane, yaw: baseYaw };
+    const distPast = turnStart - v.x;
+    const turnDir = v.dir < 0 ? -1 : 1; // westbound bus turns north (-Z); eastbound enters from south (+Z)
+    const huilaiX = jx + (turnDir < 0 ? 2.4 : -2.4);
+    const radius = Math.max(2.5, Math.abs(turnStart - huilaiX));
+    const arcLen = radius * Math.PI / 2;
+    if (distPast < arcLen) {
+      const a = distPast / radius;
+      const px = turnStart - Math.sin(a) * radius;
+      const pz = v.lane + turnDir * (1 - Math.cos(a)) * radius;
+      const dx = -Math.cos(a) * v.dir;
+      const dz = turnDir * Math.sin(a) * v.dir;
+      return { x: px, z: pz, yaw: baseYaw + Math.atan2(-dz, dx) - (v.dir < 0 ? Math.PI : 0) };
+    }
+    const straight = distPast - arcLen;
+    const pz = v.lane + turnDir * (radius + straight);
+    const yawTurn = turnDir < 0 ? (v.dir < 0 ? Math.PI / 2 : -Math.PI / 2) : (v.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+    return { x: huilaiX, z: pz, yaw: baseYaw + yawTurn };
   }
 
   // Each lamp is an instance in one unlit mesh. The six main-road housings
@@ -403,19 +433,23 @@
       const t=this.clock;
       const [bus,car,cab,cross]=this.traffic;
       this.signals.update(t);
-      this.bus.position.set(bus.x,.035,bus.lane);
-      this.bus.rotation.y=Math.PI;
-      this.car.position.set(car.x,.035,car.lane);
+      const busPose=mainRoadPose(bus,Math.PI);
+      const carPose=mainRoadPose(car,0);
+      const cabPose=mainRoadPose(cab,0);
+      this.bus.position.set(busPose.x,.035,busPose.z);
+      this.bus.rotation.y=busPose.yaw;
+      this.car.position.set(carPose.x,.035,carPose.z);
+      this.car.rotation.y=carPose.yaw;
       this.crossCar.position.set(cross.lane,.035,cross.x);
       this.crossCar.rotation.y=-Math.PI/2;
       const sedan=this.models.sedan?.model, taxi=this.models.taxi?.model;
-      if (sedan) {sedan.position.set(car.x,.035,car.lane); sedan.rotation.y=-Math.PI/2;}
-      if (taxi) {taxi.position.set(cab.x,.035,cab.lane); taxi.rotation.y=-Math.PI/2;}
+      if (sedan) {sedan.position.set(carPose.x,.035,carPose.z); sedan.rotation.y=carPose.yaw-Math.PI/2;}
+      if (taxi) {taxi.position.set(cabPose.x,.035,cabPose.z); taxi.rotation.y=cabPose.yaw-Math.PI/2;}
       if (this.contactShadows) {
         this.contactShadows.reset();
-        this.contactShadows.put(bus.x,.058,bus.lane,12.2,3.25,0);
-        this.contactShadows.put(car.x,.058,car.lane,5.3,2.35,0);
-        this.contactShadows.put(cab.x,.058,cab.lane,5.2,2.30,0);
+        this.contactShadows.put(busPose.x,.058,busPose.z,12.2,3.25,busPose.yaw-Math.PI);
+        this.contactShadows.put(carPose.x,.058,carPose.z,5.3,2.35,carPose.yaw);
+        this.contactShadows.put(cabPose.x,.058,cabPose.z,5.2,2.30,cabPose.yaw);
         this.contactShadows.put(cross.lane,.058,cross.x,5.2,2.30,-Math.PI/2);
       }
       for(const [i,p] of this.walkers.entries()) {

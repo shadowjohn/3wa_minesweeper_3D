@@ -147,42 +147,81 @@ def chamfer(x,y,z,w,d,bevel):
             (a,b-bevel),(a-bevel,b),(-a+bevel,b),(-a,b-bevel),(-a,-b+bevel))]
 
 
-# The principal corridor is 154 m between intersections. Short extensions
-# behind each junction hide actor resets from the three public cameras.
+# The principal corridor runs east from the Huilai Rd Sec. 2 T-junction (-93.475)
+# toward Huizhong 2nd St. West of Huilai Rd is the National Taichung Theater plaza,
+# reflecting pools and pedestrian promenade — never an asphalt road cutting into the building.
 ground=Mesh()
 ground.box(0,0,-.45,1400,1250,.35,"8a9a75")
-ROAD_START,ROAD_END = -154.0,177.0
+ROAD_START,ROAD_END = -93.475,177.0
 ground.box((ROAD_START+ROAD_END)/2,0,-.1,ROAD_END-ROAD_START,16,.11,"596164")
 def ribbon(y,depth,z,thickness,color,both_sides=False):
     edge=ROAD_START
     for x,half,through in JUNCTIONS:
+        if x<=ROAD_START+.01:
+            edge=max(edge,x+half)
+            continue
         if both_sides and not through:continue
         end=x-half
-        ground.box((edge+end)/2,y,z,end-edge,depth,thickness,color)
+        if end>edge+.05:
+            ground.box((edge+end)/2,y,z,end-edge,depth,thickness,color)
         edge=x+half
     ground.box((edge+ROAD_END)/2,y,z,ROAD_END-edge,depth,thickness,color)
 
 ribbon(-14,12,-.06,.22,"c7beb0",True)
 ribbon(13,10,-.06,.22,"d0c4af")
 ribbon(-65,93,-.08,.28,"869d62",True)
+
+# National Taichung Theater front granite plaza, reflecting pools & landscaped park strip
+# spanning between the west curb of Huilai Rd Sec. 2 (x=-99.075) and the Theater east facade (x=-162.55).
+PLAZA_E, PLAZA_W = -99.1, -163.0
+ground.box((PLAZA_E+PLAZA_W)/2, -31.5, -.04, PLAZA_E-PLAZA_W, 132.0, .20, "cfc7b8")
+# Subtle plaza stone paving grid joints
+for px in range(-158, -100, 8):
+    ground.box(px, -31.5, .163, .08, 128.0, .008, "b4ac9e")
+for py in range(-92, 32, 8):
+    ground.box((PLAZA_E+PLAZA_W)/2, py, .163, PLAZA_E-PLAZA_W-2.0, .08, .008, "b4ac9e")
+# West curb along Huilai Rd Sec. 2 bordering the Theater plaza
+ground.box(-99.18, -31.5, .025, .24, 132.0, .15, "bdb7aa")
+# Two signature shallow blue-slate reflecting pools framing the Theater main entrance approach
+for pool_y, pool_len in ((-58.0, 44.0), (-2.0, 40.0)):
+    ground.box(-132.0, pool_y, .165, 19.5, pool_len, .08, "a8a296")
+    ground.box(-132.0, pool_y, .215, 18.0, pool_len-1.5, .04, "5e8792")
+# Raised green lawn islands bordering Huilai Rd edge of the Theater plaza
+for lawn_y, lawn_len in ((-64.0, 38.0), (8.0, 30.0)):
+    ground.box(-109.5, lawn_y, .17, 13.0, lawn_len, .16, "759158")
+    ground.box(-109.5, lawn_y, .16, 13.5, lawn_len+.5, .12, "b5ad9e")
+
 for x,half,through in JUNCTIONS:
     ground.box(x,0 if through else 61.5,.015,2*half,245 if through else 123,.015,"616769")
-    for sx in (x-half-2.2,x+half+2.2):
+    # Huilai Rd Sec. 2 (x=-93.475) is a T-junction where 市政北五路 ends at the east side;
+    # only paint the east crosswalk across 市政北五路, plus north/south crosswalks across Huilai Rd.
+    cross_xs = (x+half+2.2,) if through else (x-half-2.2, x+half+2.2)
+    for sx in cross_xs:
         for j in range(-9,10):
             ground.box(sx,j*.76,.045,3.0,.39,.015,"ebe6d4")
-    ground.box(x-half-4.55,-3.7,.045,.24,7.5,.012,"f3ebd5")
+    if not through:
+        ground.box(x-half-4.55,-3.7,.045,.24,7.5,.012,"f3ebd5")
     ground.box(x+half+4.55,3.7,.045,.24,7.5,.012,"f3ebd5")
     if through:
         ground.box(x-half/2,13.0,.045,half-.4,.22,.012,"f3ebd5")
         ground.box(x+half/2,-13.0,.045,half-.4,.22,.012,"f3ebd5")
-    # Transverse pedestrian crossing along the positive-Y frontage sidewalk.
-    for j in range(-5,6):
-        ground.box(x+j*half/5.7,10.7,.045,.40,2.2,.014,"ebe6d4")
-for x in range(-150,175,8):
+        # Double yellow centerline along Huilai Rd Sec. 2
+        for dx in (-.16, .16):
+            ground.box(x+dx, 68.0, .032, .12, 108.0, .012, "e9b557")
+            ground.box(x+dx, -68.0, .032, .12, 108.0, .012, "e9b557")
+        # Pedestrian crosswalks across Huilai Rd Sec. 2 north and south of 市政北五路
+        for cy in (-10.2, 10.2):
+            for j in range(-5, 6):
+                ground.box(x+j*half/5.7, cy, .045, .40, 2.6, .014, "ebe6d4")
+    else:
+        # Transverse pedestrian crossing along the positive-Y frontage sidewalk.
+        for j in range(-5,6):
+            ground.box(x+j*half/5.7,10.7,.045,.40,2.2,.014,"ebe6d4")
+for x in range(-86,175,8):
     if min(abs(x-j) for j,_,_ in JUNCTIONS)<12: continue
     for y in (-.16,.16): ground.box(x,y,.03,8.05,.12,.012,"e9b557")
     for y in (-4.05,4.05): ground.box(x,y,.03,3.2,.11,.012,"e4e3d5")
-for x in range(-153,177,3):
+for x in range(-87,177,3):
     for y in (-8.03,8.03):
         if any(abs(x-j)<half+1.5 and (through or y>0) for j,half,through in JUNCTIONS):continue
         ground.box(x,y,.025,2.95,.19,.15,"bf6353" if x%15<6 else "bdb7aa")
@@ -708,6 +747,8 @@ for k in range(62):
     else:
         x=rng.uniform(-130,128); y=rng.uniform(-69,-22)
     if abs(x-JUNCTIONS[0][0])<8:continue
+    # Keep trees off the Theater reflecting pools (-143..-121) and out of Huilai Rd
+    if -145 < x < -118 and -82 < y < 22: continue
     is_row = k < 16
     is_hero = is_row and (-38 <= x <= 14)
     h=rng.uniform(4.7,6.2) if is_row else rng.uniform(4.3,6.5)
