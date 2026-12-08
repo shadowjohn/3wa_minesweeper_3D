@@ -7,7 +7,14 @@
   const seed = params.has('seed') ? params.get('seed').slice(0, 80) : undefined;
   let game = new MineGame(level.value, seed);
   let markMode = false, planar = false, street = false, transition = 0;
-  let reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const systemMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const motionKey = 'e8-mine2-motion';
+  let motionChoice;
+  try {
+    const stored = localStorage.getItem(motionKey);
+    if (stored === 'full' || stored === 'reduced') motionChoice = stored;
+  } catch { /* The page still works when browser storage is disabled. */ }
+  let reduced;
   let gainTimeout, resultTimeout, sessionEnded = false;
   const sound = new MineSound();
   const flat = new FlatBoard(el('accessible-board'), action);
@@ -19,8 +26,6 @@
       if (!street && !planar && (severity === 'warning' || game.status === 'ready')) status(text);
     }
   });
-  const traffic = new MapTraffic(world, () => !street && !planar);
-  traffic.reduced = reduced;
   const formatTime = seconds => String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
 
   function hud() {
@@ -40,6 +45,24 @@
     el('result-title').textContent = game.status === 'won' ? '全部安全格已揭開' : '踩到地雷';
     el('result-detail').textContent = game.score + ' 分 · ' + game.safeOpened + ' 格 · ' + formatTime(game.elapsed);
     el('result').hidden = false;
+  }
+
+  function applyMotion() {
+    reduced = motionChoice ? motionChoice === 'reduced' : systemMotion.matches;
+    document.body.classList.toggle('quiet-motion', reduced);
+    pressed('motion', reduced);
+    el('full-motion').hidden = !reduced;
+    // System preferences tame flashy effects. Traffic pauses only if the player
+    // explicitly chooses reduced motion in the game.
+    world.setBoard(game, {reducedMotion: reduced, pauseStreet: motionChoice === 'reduced'});
+    if (reduced && sessionEnded && !el('skip').hidden) finish();
+  }
+
+  function chooseMotion(choice) {
+    motionChoice = choice;
+    try { localStorage.setItem(motionKey, choice); } catch { /* Use the in-page choice. */ }
+    applyMotion();
+    status(reduced ? '已減少動態，暫停車輛與行人' : '已開啟完整動態');
   }
 
   function action(index, intent) {
@@ -89,20 +112,16 @@
     if (!street) return;
     transition++;
     street = false;
-    window.MineStreet?.close();
-    el('street-world').hidden = true;
-    el('world').inert = false;
     world.leaveStreet();
-    traffic.refresh();
-    world.resize();
     el('street-toggle').querySelector('span').textContent = '看街景';
+    el('street-angle').hidden = true;
+    el('detail-shot').hidden = false;
     pressed('street-toggle', false);
     status('已回到棋盤');
   }
 
   function usePlanar(enabled, focus = true) {
     planar = enabled;
-    traffic.refresh();
     pressed('board-access', enabled);
     el('accessible-board').hidden = !enabled;
     el('world').inert = enabled;
@@ -116,23 +135,23 @@
 
   async function showStreet() {
     if (street) { leaveStreet(); return; }
-    if (!window.MineStreet) { status('街景模組尚未就緒，請稍後再試'); return; }
     if (planar) usePlanar(false);
     street = true;
-    traffic.refresh();
     const request = ++transition;
-    el('world').inert = true;
     pressed('street-toggle', true);
     el('street-toggle').querySelector('span').textContent = '回棋盤';
     status('前往夏綠地公園側');
-    world.enterStreet();
-    if (!reduced) await new Promise(resolve => setTimeout(resolve, 720));
-    if (request !== transition) return;
     try {
-      window.MineStreet.setReducedMotion?.(reduced);
-      const ready = await window.MineStreet.open();
+      const ready = await world.enterStreet();
       if (request === transition) {
-        status(ready ? '市政北五路 · 模擬車流與行人' : '街景模型載入失敗 · 可回棋盤繼續');
+        if (ready === false) {
+          leaveStreet();
+          status('街景模型未就緒，可回棋盤繼續');
+          return;
+        }
+        el('street-angle').hidden = false;
+        el('detail-shot').hidden = true;
+        status('市政北五路 · 模擬車流與行人');
       }
     } catch (error) {
       if (request !== transition) return;
@@ -175,6 +194,13 @@
     status(markMode ? '標記模式：點格放旗、問號或清除' : '翻格模式');
   };
   el('street-toggle').onclick = showStreet;
+  el('detail-shot').onclick = async () => {
+    leaveStreet();
+    if (planar) usePlanar(false);
+    el('help').open = false;
+    if (await world.detail() !== false) status('近看市政北五路上方的棋盤');
+  };
+  el('street-angle').onclick = () => { world.nextStreetView(); el('help').open = false; };
   el('home').onclick = () => {
     leaveStreet();
     if (planar) usePlanar(false);
@@ -188,16 +214,9 @@
     usePlanar(!planar);
     status(planar ? '平面棋盤 · 方向鍵選格，F 標記' : '台中地圖棋盤');
   };
-  el('motion').onclick = () => {
-    reduced = !reduced;
-    traffic.reduced = reduced;
-    traffic.refresh();
-    document.body.classList.toggle('quiet-motion', reduced);
-    pressed('motion', reduced);
-    world.setBoard(game, {reducedMotion: reduced});
-    window.MineStreet?.setReducedMotion?.(reduced);
-    if (reduced && sessionEnded) { world.skip(); finish(); }
-  };
+  el('motion').onclick = () => chooseMotion(reduced ? 'full' : 'reduced');
+  el('full-motion').onclick = () => chooseMotion('full');
+  systemMotion.addEventListener('change', () => { if (!motionChoice) applyMotion(); });
   el('audio').onclick = async () => {
     const button = el('audio');
     button.disabled = true;
@@ -222,8 +241,16 @@
   setInterval(() => {
     if (game.status === 'playing' && !document.hidden) el('clock').textContent = formatTime(game.elapsed);
   }, 250);
-  pressed('motion', reduced);
-  document.body.classList.toggle('quiet-motion', reduced);
-  world.setBoard(game, {reducedMotion: reduced});
+  applyMotion();
   hud();
+  world.ready.then(ready => {
+    if (ready) return;
+    el('street-toggle').disabled = true;
+    el('detail-shot').disabled = true;
+    el('home').disabled = true;
+    el('board-access').disabled = true;
+    el('full-motion').hidden = true;
+    usePlanar(true, false);
+    status('E8 3D 圖台無法啟動，已切換平面棋盤');
+  });
 })();

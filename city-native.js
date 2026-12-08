@@ -1,0 +1,334 @@
+/* 市政北五路 GLB 以公尺建模。模型載入、地理定位及畫面更新均由 E8 管理。 */
+(() => {
+  'use strict';
+  const anchor = [120.6423417, 24.1622620];
+  const rad = Math.PI / 180;
+  const latitude = anchor[1] * rad;
+  // Three +X follows the main road. Its endpoint coordinates are OSM road nodes.
+  const heading = Math.atan2((120.6428679 - 120.6415581) * Math.cos(latitude),
+    24.1619756 - 24.1626921);
+  const sin = Math.sin(heading), cos = Math.cos(heading);
+  // The board opens downwards. Its lowest 9×9 floor underside is H0+16.19 m.
+  const roofLimit = 15;
+  const assets = new Map();
+  const claimed = new WeakSet();
+  const sources = [
+    ['taxi', 'city-assets/yellow-taxi.glb', 'ROOT_V5_YellowTaxi_simple'],
+    ['sedan', 'city-assets/white-sedan.glb', 'EV_Model3_Sedan'],
+    ['trees', 'city-assets/umbrella-tree.glb', 'tree_umbrella_canopy'],
+    ['commuter', 'city-assets/commuter.glb', 'tw_girl_02_commuter_rig']
+  ];
+  function register(url) {
+    const absolute = new URL(url, document.baseURI).href;
+    if (!assets.has(absolute)) {
+      const id = 'mine2-native-' + (assets.size + 1);
+      Easymap.registerModelAsset(id, {url:absolute, unitMeters:1, upAxis:'Y', forwardAxis:'X',
+        anchor:[0,0,0], source:absolute});
+      assets.set(absolute, id);
+    }
+    return assets.get(absolute);
+  }
+  function wrap(x, length) {
+    return ((x % length) + length) % length;
+  }
+  const walkRoute = { west: -55, east: 46, center: 10.6, radius: .5, ground: .161 };
+  // Cumulative metres at each 1/24 of the refined walk cycle. Fit the
+  // displacement to the left and right shoe soles during their support phases.
+  const walkDistance = [
+    0, .040809, .081780, .122759, .152710, .182639, .212476, .259801, .306561,
+    .352594, .363883, .375334, .386913, .427721, .468693, .509672, .539623,
+    .569552, .599388, .646713, .693474, .739507, .750796, .762247, .773825
+  ];
+  const walkCycleMetres = walkDistance.at(-1);
+
+  function displacementAt(phase) {
+    const frame = Math.max(0,Math.min(1,phase))*(walkDistance.length-1);
+    const i = Math.min(Math.floor(frame),walkDistance.length-2);
+    return walkDistance[i]+(walkDistance[i+1]-walkDistance[i])*(frame-i);
+  }
+
+  function commuterPose(model, travelled) {
+    const {west,east,center,radius,ground} = walkRoute;
+    const straight = east-west, turn = Math.PI*radius;
+    const s = wrap(travelled,2*(straight+turn));
+    let x,z,dx,dz;
+    if (s < straight) {
+      [x,z,dx,dz] = [west+s,center-radius,1,0];
+    } else if (s < straight+turn) {
+      const a = (s-straight)/radius-Math.PI/2;
+      [x,z,dx,dz] = [east+radius*Math.cos(a),center+radius*Math.sin(a),-Math.sin(a),Math.cos(a)];
+    } else if (s < 2*straight+turn) {
+      [x,z,dx,dz] = [east-(s-straight-turn),center+radius,-1,0];
+    } else {
+      const a = (s-2*straight-turn)/radius+Math.PI/2;
+      [x,z,dx,dz] = [west+radius*Math.cos(a),center+radius*Math.sin(a),-Math.sin(a),Math.cos(a)];
+    }
+    model.position.set(x,ground,z);
+    // TW-G7 faces model -Z. Align that axis with the path tangent.
+    model.rotation.y = Math.atan2(-dx,-dz);
+  }
+  function localToLngLat(x, y) {
+    const east = sin*x - cos*y, north = cos*x + sin*y;
+    return [anchor[0] + east / (6371008.8 * Math.cos(latitude) * rad),
+      anchor[1] + north / (6371008.8 * rad)];
+  }
+  function geographicRing(points) {
+    const ring = points.map(([x,y]) => localToLngLat(x,y));
+    if (ring.at(-1)[0] !== ring[0][0] || ring.at(-1)[1] !== ring[0][1]) ring.push(ring[0]);
+    return [ring];
+  }
+  function fitBuildings(mesh, separateFootprints) {
+    const original=mesh.geometry, copy=original.clone(), pos=copy.attributes.position;
+    copy.computeBoundingBox();
+    const lowest=copy.boundingBox.min.y, highest=copy.boundingBox.max.y;
+    if (highest<=roofLimit || highest===lowest) {copy.dispose(); return ()=>{};}
+    // The OSM batch stores the shell and separate strips of glazing for each
+    // footprint. Its vertical wall triangles pair a base edge with the roof.
+    const walls=[];
+    if (separateFootprints) {
+      const index=copy.index;
+      for (let i=0;i<index.count;i+=3) {
+        const ids=[index.getX(i),index.getX(i+1),index.getX(i+2)];
+        const base=ids.filter(id=>pos.getY(id)<lowest+.02);
+        if (base.length!==2) continue;
+        const top=Math.max(...ids.map(id=>pos.getY(id)));
+        if (top<lowest+1) continue;
+        const x=pos.getX(base[0]), z=pos.getZ(base[0]);
+        const dx=pos.getX(base[1])-x, dz=pos.getZ(base[1])-z;
+        const lengthSq=dx*dx+dz*dz;
+        if(lengthSq) walls.push({x,z,dx,dz,lengthSq,top,
+          xmin:x+Math.min(0,dx)-.1,xmax:x+Math.max(0,dx)+.1,
+          zmin:z+Math.min(0,dz)-.1,zmax:z+Math.max(0,dz)+.1});
+      }
+    }
+    for (let i=0;i<pos.count;i++) {
+      const x=pos.getX(i), y=pos.getY(i), z=pos.getZ(i);
+      let roof=highest, closest=Infinity;
+      for (const w of walls) {
+        if (y>w.top+.02 || x<w.xmin || x>w.xmax || z<w.zmin || z>w.zmax) continue;
+        const t=Math.max(0,Math.min(1,((x-w.x)*w.dx+(z-w.z)*w.dz)/w.lengthSq));
+        const d=(x-w.x-t*w.dx)**2+(z-w.z-t*w.dz)**2;
+        if (d<.0001 && Math.abs(y-w.top)<.02) {roof=w.top; break;}
+        if (d<closest) {closest=d; roof=w.top;}
+      }
+      // Preserve low-rise footprints and their differences in height. Scale
+      // taller shells, including the windows belonging to each shell, as a unit.
+      const target=separateFootprints && roof>9
+        ? 9+(roof-9)*(roofLimit-9)/(highest-9)
+        : Math.min(roofLimit,roof);
+      pos.setY(i,Math.min(roofLimit,lowest+(y-lowest)*(target-lowest)/(roof-lowest)));
+    }
+    pos.needsUpdate=true;
+    copy.computeVertexNormals(); copy.computeBoundingBox(); copy.computeBoundingSphere();
+    mesh.geometry=copy;
+    return ()=>{mesh.geometry=original; copy.dispose();};
+  }
+  function trimBackdrop(road) {
+    // The Blender studio backdrop is a single 1400 × 1250 m box. Keep every road,
+    // park, sidewalk and crossing, exposing the actual aerial image beyond them.
+    const original = road.geometry, indices = original.index, pos = original.attributes.position;
+    const backdrop = i => Math.abs(pos.getX(i)) > 650 && Math.abs(pos.getZ(i)) > 600;
+    const kept = [];
+    for (let i=0; i<indices.count; i+=3) {
+      const a=indices.getX(i), b=indices.getX(i+1), c=indices.getX(i+2);
+      if (!(backdrop(a) && backdrop(b) && backdrop(c))) kept.push(a,b,c);
+    }
+    if (indices.count - kept.length !== 36) throw new Error('街廓底板與來源網格不符');
+    const replacement = original.clone();
+    replacement.setIndex(kept);
+    road.geometry = replacement;
+    return () => {road.geometry=original; replacement.dispose();};
+  }
+  class E8CityStreet {
+    constructor(e8, {height=window.MineTerrain?.height ?? 0, minZoom=14,
+      assetUrl='street/park-edge.glb', onStatus, skins={}}={}) {
+      this.e8=e8; this.height=height; this.minZoom=minZoom; this.onStatus=onStatus;
+      this.context=e8.getNativeContext();
+      this.map=this.context.maplibre.map;
+      const {LngLatBounds}=this.context.maplibre.maplibregl;
+      this.trafficBounds=new LngLatBounds();
+      for(const x of [-175,175]) for(const y of [-30,30])
+        this.trafficBounds.extend(localToLngLat(x,y));
+      this.items=[]; this.models={}; this.parts={}; this.cleanup=[];
+      this.clock=0; this.last=0; this.status='loading'; this.object=null;
+      this.commuterTravel=28; this.commuterPhase=null;
+      this.reduced=!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      this.frame=()=>this.renderFrame();
+      this.end=()=>this.destroy();
+      this.wake=()=>{this.last=0; this.map.triggerRepaint();};
+      document.addEventListener('visibilitychange',this.wake);
+      this.e8.attachEvent('destroy',this.end);
+      this.ready=this.start(assetUrl,skins);
+    }
+    async mount(key,url,marker) {
+      const item=new dgModel({assetId:register(url),longitude:anchor[0],latitude:anchor[1],
+        altitude:this.height,heading:heading/rad,scale:1,pickable:false});
+      this.items.push(item);
+      this.e8.addItem(item);
+      await item.ready;
+      if (this.status==='destroyed') throw new Error('街廓已關閉');
+      // dgModel and native extensions are siblings under the same E8 world.
+      // Match only the instance containing the named GLB node in this scene.
+      let model;
+      this.context.three.scene.traverse(node=>{
+        if (!model && node.name===marker && !claimed.has(node.parent)) model=node.parent;
+      });
+      if (!model) throw new Error('找不到模型節點 '+marker);
+      claimed.add(model);
+      this.models[key]={item,model};
+      return model;
+    }
+    async start(url,skins) {
+      try {
+        this.object=await this.mount('street',url,'Roads_crossings_and_sidewalks');
+        this.cleanup.push(trimBackdrop(this.object.getObjectByName('Roads_crossings_and_sidewalks')));
+        this.cleanup.push(fitBuildings(this.object.getObjectByName('OSM_building_footprints_and_facade_bands'),true));
+        this.cleanup.push(fitBuildings(this.object.getObjectByName('Arcades_balconies_glazing_and_shops'),false));
+        this.bus=this.object.getObjectByName('Bus');
+        this.car=this.object.getObjectByName('Car');
+        this.walkers=[0,1,2].map(i=>({
+          body:this.object.getObjectByName('Walker_'+i),
+          legs:[0,1].map(j=>this.object.getObjectByName('Leg'+i+j)),
+          arms:[0,1].map(j=>this.object.getObjectByName('Arm'+i+j))
+        }));
+        this.status='ready';
+        this.context.three.on('preRender',this.frame);
+        this.updateActors();
+        this.map.triggerRepaint();
+        this.onStatus?.('夏綠地街廓已對位','ready');
+        this.detailsReady=Promise.allSettled(sources.map(async ([key,path,marker])=>{
+          const model=await this.mount(key,skins[key] ?? path,marker);
+          if (key==='trees') this.placeTrees(model);
+          if (key==='sedan') this.car.visible=false;
+          if (key==='commuter') {
+            this.walkPhase=model.getObjectByName('MineWalkPhase');
+            commuterPose(model,this.commuterTravel);
+          }
+          this.updateActors();
+          this.map.triggerRepaint();
+        })).then(results=>{
+          results.forEach((result,i)=>{
+            if (result.status==='rejected' && this.status==='ready')
+              console.warn('[E8CityStreet]',sources[i][0],result.reason);
+          });
+          return results.map((r,i)=>({asset:sources[i][0],loaded:r.status==='fulfilled'}));
+        });
+        return true;
+      } catch(error) {
+        if (this.status!=='destroyed') {
+          this.release();
+          this.status='unavailable'; this.error=error;
+          this.onStatus?.('夏綠地街廓載入失敗','warning');
+          console.warn('[E8CityStreet]',error);
+        }
+        return false;
+      }
+    }
+    placeTrees(model) {
+      // Plant the supplemental row on the park side, leaving crossings and the
+      // modeled avenue trees clear. All clones borrow the SDK template resources.
+      const original=model.getObjectByName('tree_umbrella_canopy');
+      const stations=[-63,-43,-23,-3,17,37,57,77];
+      for (const [i,x] of stations.entries()) {
+        const tree=i===0 ? original : original.clone();
+        tree.position.set(x,.22,24.5+(i%2)*1.4);
+        tree.rotation.y=i*1.83;
+        tree.scale.setScalar(.91+.045*(i%4));
+        if(i) {model.add(tree); this.cleanup.push(()=>tree.removeFromParent());}
+      }
+    }
+    updateActors() {
+      const t=this.clock;
+      this.bus.position.set(wrap(164-t*5.6,350)-175,.035,-2.7);
+      this.bus.rotation.y=Math.PI;
+      const sedanX=wrap(153+t*6.4,350)-175;
+      this.car.position.set(sedanX,.035,3.1);
+      const sedan=this.models.sedan?.model, taxi=this.models.taxi?.model;
+      if (sedan) {sedan.position.set(sedanX,.035,3.1); sedan.rotation.y=-Math.PI/2;}
+      if (taxi) {taxi.position.set(wrap(191+t*7.1,350)-175,.035,5.95); taxi.rotation.y=-Math.PI/2;}
+      for(const [i,p] of this.walkers.entries()) {
+        const time=t*(.93+.1*i)+[30,45,55][i], phase=wrap(time,250), reverse=phase>=125;
+        const x=-57+(reverse?250-phase:phase);
+        const distance=Math.min(Math.abs(x-.157)-4.4,Math.abs(x-62.587)-5.2);
+        const ground=i===2?.055+.115*Math.min(1,Math.max(0,distance/.52)):.17;
+        p.body.position.set(x,ground,i===2?-10.7:9+i*.52);
+        p.body.rotation.y=reverse?Math.PI:0;
+        const stride=Math.sin(time*5.35+i*.79);
+        for (let j=0;j<2;j++) {
+          const sign=j?-1:1;
+          p.legs[j].rotation.z=sign*stride*.40;
+          p.arms[j].rotation.z=-sign*stride*.26;
+        }
+      }
+    }
+    updateCommuter(model) {
+      const phase=this.walkPhase.position.x;
+      if (this.commuterPhase!==null) {
+        const delta=wrap(phase-this.commuterPhase,1);
+        // Ignore a discontinuity when an animation or suspended tab restarts.
+        if (delta<.35) {
+          const advance=displacementAt(phase)-displacementAt(this.commuterPhase);
+          this.commuterTravel+=phase<this.commuterPhase ? advance+walkCycleMetres : advance;
+        }
+      }
+      this.commuterPhase=phase;
+      commuterPose(model,this.commuterTravel);
+    }
+    renderFrame() {
+      if (this.status!=='ready') return;
+      const visible=this.map.getZoom()>=this.minZoom;
+      const inView=visible && this.map.getBounds().intersects(this.trafficBounds);
+      const animate=inView && !this.reduced && !document.hidden;
+      for (const [key,{model}] of Object.entries(this.models)) {
+        model.visible=visible && (key==='street' || this.map.getZoom()>=16);
+      }
+      const person=this.models.commuter;
+      const walk=!!(animate && person?.model.visible && this.walkPhase);
+      if (person && this.walking!==walk) {
+        if (walk) person.item.playAnimation('walk');
+        else if (this.walking) person.item.pauseAnimation();
+        this.walking=walk;
+        this.commuterPhase=null;
+      }
+      if (walk) this.updateCommuter(person.model);
+      if (!animate) {this.last=0; return;}
+      const now=performance.now();
+      if (this.last) this.clock+=Math.min((now-this.last)/1000,.12);
+      this.last=now; this.updateActors();
+      this.map.triggerRepaint();
+    }
+    footprintMask() {
+      if (!this.mask) this.mask=fetch(new URL('street/footprints.json',document.baseURI)).then(async response=>{
+        if (!response.ok) throw new Error('街廓建物外框 '+response.status);
+        const records=await response.json();
+        const rings=records.filter(r=>r.ring?.length>=3).map(r=>geographicRing(r.ring));
+        const shops=this.object?.getObjectByName('Arcades_balconies_glazing_and_shops');
+        for (const x of JSON.parse(shops?.userData.shop_x || '[]'))
+          rings.push(geographicRing([[x-4.52,11],[x+4.52,11],[x+4.52,22],[x-4.52,22]]));
+        return {type:'MultiPolygon',coordinates:rings};
+      });
+      return this.mask;
+    }
+    setReducedMotion(value) {this.reduced=!!value; this.wake();}
+    setHeight(value) {
+      if (!Number.isFinite(value) || value===this.height) return;
+      this.height=value;
+      for (const item of this.items) item.setPosition(...anchor,value);
+      this.wake();
+    }
+    release() {
+      this.context.three.off('preRender',this.frame);
+      for (const clean of this.cleanup.splice(0)) clean();
+      for (const item of this.items.splice(0)) this.e8.removeItem(item);
+      this.models={}; this.object=null;
+    }
+    destroy() {
+      if (this.status==='destroyed') return;
+      this.status='destroyed';
+      document.removeEventListener('visibilitychange',this.wake);
+      this.e8.detachEvent('destroy',this.end);
+      this.release();
+    }
+  }
+  window.E8CityStreet=E8CityStreet;
+})();

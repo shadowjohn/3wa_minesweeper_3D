@@ -1,11 +1,10 @@
-.mine-map-host, .mine-world-canvas {
+.mine-map-host {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
 .mine-map-host { background: #24383d; }
-.mine-world-canvas { pointer-events: none; }
 .mine-world:focus-visible { outline: 2px solid #64efda; outline-offset: -3px; }
 .mine-world .e8-mode-control { display: none; }
 .mine-world-credit {
