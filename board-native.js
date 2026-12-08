@@ -7,14 +7,19 @@
   const openDuration = 390;
   const blastDuration = 2500;
   const stillHitDuration = 900;
-  const maxActiveShards = 320;
-  const maxFacadeDebris = 56;
-  const maxSignDebris = 18;
-  const maxCarDebris = 16;
-  const maxDustPuffs = 48;
-  const maxCloudCore = 36;
-  const maxCloudMid = 72;
-  const maxCloudTop = 44;
+  const maxActiveShards = 340;
+  const maxFacadeDebris = 64;
+  const maxSignDebris = 20;
+  const maxCarDebris = 18;
+  const maxFlyingCars = 12;
+  const maxFlyingScooters = 24;
+  const maxHouseChunks = 32;
+  const maxCraterRim = 28;
+  const maxFireSparks = 76;
+  const maxDustPuffs = 54;
+  const maxCloudCore = 40;
+  const maxCloudMid = 76;
+  const maxCloudTop = 48;
   const radians = Math.PI/180;
   const glyphSampleMs=200, glyphTurnCos=Math.cos(4*radians);
   const northing = lat => Math.asinh(Math.tan(lat*radians));
@@ -167,6 +172,212 @@
       side: T.FrontSide
     });
     mat.userData.boardStyle = { opacity: 1, transparent: true, depthWrite: true };
+    return mat;
+  }
+
+  // Composite multi-material box helper matching Blender blast-debris.glb archetypes
+  function makeGroupedBoxesGeo(T, boxes) {
+    const groups = [[], [], []];
+    const tmp = new T.BoxGeometry(1, 1, 1);
+    const pAttr = tmp.attributes.position;
+    const idxAttr = tmp.index;
+    for (const [cx, cy, cz, sx, sy, sz, matIdx] of boxes) {
+      const dst = groups[matIdx] || groups[0];
+      for (let i = 0; i < idxAttr.count; i++) {
+        const vi = idxAttr.getX(i);
+        dst.push(pAttr.getX(vi) * sx + cx, pAttr.getY(vi) * sy + cy, pAttr.getZ(vi) * sz + cz);
+      }
+    }
+    tmp.dispose();
+    const total = groups[0].length + groups[1].length + groups[2].length;
+    const pos = new Float32Array(total);
+    pos.set(groups[0], 0);
+    pos.set(groups[1], groups[0].length);
+    pos.set(groups[2], groups[0].length + groups[1].length);
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.BufferAttribute(pos, 3));
+    let off = 0;
+    for (let m = 0; m < 3; m++) {
+      const cnt = groups[m].length / 3;
+      if (cnt > 0) geo.addGroup(off, cnt, m);
+      off += cnt;
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+  function makeBlastCarGeo(T) {
+    // Low-poly sedan silhouette (4.4m x 1.8m x 1.4m): group0=body, group1=cabin glass, group2=wheels
+    return makeGroupedBoxesGeo(T, [
+      [0, 0, 0.52, 4.35, 1.82, 0.68, 0],
+      [-0.15, 0, 1.12, 2.25, 1.56, 0.58, 1],
+      [-1.32, -0.86, 0.32, 0.64, 0.24, 0.64, 2],
+      [-1.32,  0.86, 0.32, 0.64, 0.24, 0.64, 2],
+      [ 1.32, -0.86, 0.32, 0.64, 0.24, 0.64, 2],
+      [ 1.32,  0.86, 0.32, 0.64, 0.24, 0.64, 2],
+    ]);
+  }
+  function makeScooterGeo(T) {
+    // Taiwanese scooter silhouette: group0=painted body/shield, group1=seat/handlebar, group2=wheels/deck
+    return makeGroupedBoxesGeo(T, [
+      [-0.28, 0, 0.52, 0.98, 0.48, 0.42, 0],
+      [ 0.56, 0, 0.68, 0.28, 0.46, 0.74, 0],
+      [ 0.12, 0, 0.26, 0.62, 0.44, 0.12, 2],
+      [ 0.48, 0, 1.08, 0.14, 0.72, 0.10, 1],
+      [-0.30, 0, 0.78, 0.78, 0.36, 0.14, 1],
+      [ 0.64, 0, 0.24, 0.44, 0.14, 0.44, 2],
+      [-0.64, 0, 0.24, 0.44, 0.14, 0.44, 2],
+    ]);
+  }
+  function makeHouseChunkGeo(T) {
+    // Exploding multi-window architectural building chunk + parapet roof slab
+    return makeGroupedBoxesGeo(T, [
+      [0, 0, 0, 1.35, 0.95, 1.15, 0],
+      [0.08, 0, 0.64, 1.58, 1.16, 0.20, 1],
+      [-0.32,  0.49, 0.06, 0.38, 0.06, 0.56, 2],
+      [ 0.32,  0.49, 0.06, 0.38, 0.06, 0.56, 2],
+      [-0.32, -0.49, 0.06, 0.38, 0.06, 0.56, 2],
+      [ 0.32, -0.49, 0.06, 0.38, 0.06, 0.56, 2],
+    ]);
+  }
+  function makeCraterRimGeo(T) {
+    const pts = [[-.75,-.42],[.68,-.48],[.82,.22],[.18,.56],[-.64,.38]];
+    return makeBeveledGlassGeo(T, pts, .48, .92);
+  }
+  // True 3D parallax-excavated blast crater + scorched black asphalt + glowing branching ground cracks!
+  function makeBlastCraterMat(T) {
+    const mat = new T.ShaderMaterial({
+      uniforms: {
+        uAge: { value: 0 },
+        uHeat: { value: 1 },
+        uNight: { value: 0 },
+        uSeed: { value: 1.0 }
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vViewLocal;
+        void main() {
+          vUv = uv * 2.0 - 1.0;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vec3 camLocal = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
+          vViewLocal = position - camLocal;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uAge;
+        uniform float uHeat;
+        uniform float uNight;
+        uniform float uSeed;
+        varying vec2 vUv;
+        varying vec3 vViewLocal;
+
+        float hash2(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7)) + uSeed * 19.3) * 43758.5453);
+        }
+        float noise2(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x),
+            mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
+        float fbm(vec2 p) {
+          return noise2(p) * 0.55 + noise2(p * 2.13 + 3.1) * 0.30 + noise2(p * 4.7 + 7.4) * 0.15;
+        }
+        float pitRadiusAt(float ang) {
+          return 0.39 + 0.055 * sin(ang * 5.0 + uSeed) + 0.036 * cos(ang * 9.0 - uSeed * 1.7) + 0.022 * sin(ang * 14.0 + uSeed * 2.3);
+        }
+        void main() {
+          float grow = smoothstep(0.0, 0.22, uAge);
+          vec2 p = vUv / max(0.08, grow);
+          float r = length(p);
+          if (r > 1.0) discard;
+          float ang = atan(p.y, p.x);
+          float n = fbm(p * 5.2);
+          float rimR = pitRadiusAt(ang);
+
+          // 1) 14 bold branching radial ground fissures (地板開裂裂縫) radiating across scorched ground
+          float crackMask = 0.0;
+          float crackGlow = 0.0;
+          for (int k = 0; k < 14; k++) {
+            float fk = float(k);
+            float baseAng = -3.14159 + (fk + 0.32 * sin(fk * 2.7 + uSeed)) * (6.28318 / 14.0);
+            float da = mod(ang - baseAng + 3.14159, 6.28318) - 3.14159;
+            float jag = (noise2(vec2(r * 9.5 + fk * 3.1, fk * 1.7)) - 0.5) * 0.16 * smoothstep(0.28, 0.92, r);
+            float distArc = abs(da + jag) * r;
+            float maxLen = 0.72 + 0.25 * fract(sin(fk * 12.9 + uSeed) * 4375.8);
+            float width = mix(0.036, 0.007, clamp((r - rimR) / max(0.1, maxLen - rimR), 0.0, 1.0));
+            float insideLen = smoothstep(maxLen + 0.04, maxLen - 0.08, r) * smoothstep(rimR - 0.06, rimR + 0.02, r);
+            float c = (1.0 - smoothstep(width * 0.35, width, distArc)) * insideLen;
+            float g = (1.0 - smoothstep(0.0, width * 0.62, distArc)) * insideLen;
+            crackMask = max(crackMask, c);
+            crackGlow = max(crackGlow, g);
+          }
+
+          // 2) Bold radial charred/scorched black asphalt halo (焦黑燒焦地面)
+          float blastRay = 0.5 + 0.5 * sin(ang * 14.0 + n * 4.5);
+          float scorchField = smoothstep(0.98, 0.26, r + (n - 0.5) * 0.22 - blastRay * 0.10);
+          vec3 charredCol = mix(vec3(0.04, 0.036, 0.034), vec3(0.14, 0.11, 0.09), n);
+          vec3 col = charredCol;
+          float alpha = scorchField * 0.95;
+
+          // Dark jagged cracks + glowing molten fissure core
+          col = mix(col, vec3(0.015, 0.01, 0.01), crackMask * 0.98);
+          float ember = crackGlow * (0.45 + 1.55 * uHeat) * (1.0 + 0.45 * uNight);
+          col += vec3(1.0, 0.42, 0.08) * ember + vec3(1.0, 0.90, 0.50) * pow(crackGlow, 2.0) * uHeat * 1.1;
+          alpha = max(alpha, crackMask * 0.99);
+
+          // 3) True 3D perspective-parallax sunken excavation pit (地面挖深分層爆坑!)
+          if (r < rimR) {
+            vec3 rd = normalize(vViewLocal);
+            vec2 stepXY = rd.xy / max(0.22, abs(rd.z)) * 0.026;
+            vec2 cur = p;
+            float hitDepth = 1.0;
+            for (int st = 1; st <= 16; st++) {
+              float d = float(st) / 16.0;
+              cur += stepXY;
+              float cr = length(cur);
+              float cAng = atan(cur.y, cur.x);
+              float wallR = pitRadiusAt(cAng) * (1.0 - d * 0.48);
+              if (cr >= wallR) {
+                hitDepth = d;
+                break;
+              }
+            }
+            float wallNoise = fbm(cur * 14.0);
+            // E8 subterranean strata: charred asphalt lip -> topsoil -> sandy gravel -> rock -> deep bedrock
+            vec3 strata = hitDepth < 0.18 ? vec3(0.14, 0.11, 0.09)
+                        : hitDepth < 0.42 ? vec3(0.46, 0.34, 0.22)
+                        : hitDepth < 0.72 ? vec3(0.32, 0.27, 0.24)
+                        : vec3(0.12, 0.09, 0.08);
+            float ao = mix(0.96, 0.22, hitDepth);
+            vec3 pitCol = strata * (0.72 + 0.54 * wallNoise) * ao * (1.0 - 0.32 * uNight);
+            // Molten cracked magma/ember glow pulsing at the bottom of the excavated crater!
+            float bottomMask = smoothstep(0.54, 0.96, hitDepth);
+            float magmaVeins = smoothstep(0.34, 0.76, fbm(cur * 18.0 + uAge * 0.25));
+            float pitHeat = (0.45 + 1.35 * uHeat) * (1.0 + 0.55 * uNight);
+            pitCol += vec3(1.0, 0.38, 0.05) * bottomMask * (0.62 + 0.90 * magmaVeins) * pitHeat;
+            pitCol += vec3(1.0, 0.92, 0.54) * bottomMask * pow(magmaVeins, 2.2) * uHeat * 1.25;
+            float rimEdge = smoothstep(rimR - 0.04, rimR, r);
+            pitCol = mix(pitCol, vec3(0.20, 0.16, 0.13), rimEdge * 0.58);
+            col = pitCol;
+            alpha = 0.99;
+          }
+
+          gl_FragColor = vec4(col, alpha * grow);
+          #include <colorspace_fragment>
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+      side: T.DoubleSide
+    });
+    mat.userData.boardStyle = { opacity: 1, transparent: true, depthWrite: false };
     return mat;
   }
 
@@ -535,6 +746,48 @@
       this.streetFlash.renderOrder=8;
       this.root.add(this.streetFlash);
 
+      // Deep 3D parallax-excavated blast crater + scorched black ground + glowing radial cracks
+      const craterMat=makeBlastCraterMat(T);
+      this.materials.add(craterMat);
+      this.crater=new T.Mesh(this.geometry(new T.PlaneGeometry(1,1)),craterMat);
+      this.crater.name='blast-excavated-cracked-crater';
+      this.crater.visible=false;
+      this.crater.renderOrder=6;
+      this.root.add(this.crater);
+
+      // 3D upturned jagged asphalt/concrete crater rim chunks ringing the excavated pit
+      const rimGeo=this.geometry(makeCraterRimGeo(T));
+      const rimTop=this.material('MeshBasicMaterial',{color:'#262321',side:T.DoubleSide});
+      const rimSoil=this.material('MeshBasicMaterial',{color:'#5c4736',side:T.DoubleSide});
+      const rimEdge=this.material('MeshBasicMaterial',{color:'#8a6f52',side:T.DoubleSide});
+      this.craterRim=this.batch('blast-crater-rim-chunks',rimGeo,[rimTop,rimSoil,rimEdge],maxCraterRim,7);
+
+      // Blasted flying cars (full low-poly sedans tumbling end-over-end!)
+      const blastCarGeo=this.geometry(makeBlastCarGeo(T));
+      const blastCarBody=this.material('MeshBasicMaterial',{color:'#ffffff',side:T.DoubleSide});
+      const blastCarGlass=this.material('MeshBasicMaterial',{color:'#2b3d47',side:T.DoubleSide});
+      const blastCarTire=this.material('MeshBasicMaterial',{color:'#202326',side:T.DoubleSide});
+      this.flyingCars=this.batch('blast-flying-cars',blastCarGeo,[blastCarBody,blastCarGlass,blastCarTire],maxFlyingCars,9);
+
+      // Blasted flying Taiwanese scooters scattering radially!
+      const scooterGeo=this.geometry(makeScooterGeo(T));
+      const scooterBody=this.material('MeshBasicMaterial',{color:'#ffffff',side:T.DoubleSide});
+      const scooterSeat=this.material('MeshBasicMaterial',{color:'#2b2f33',side:T.DoubleSide});
+      const scooterTire=this.material('MeshBasicMaterial',{color:'#1c1f22',side:T.DoubleSide});
+      this.flyingScooters=this.batch('blast-flying-scooters',scooterGeo,[scooterBody,scooterSeat,scooterTire],maxFlyingScooters,9);
+
+      // Exploding architectural house chunks (windowed walls + roof slabs bursting apart!)
+      const houseGeo=this.geometry(makeHouseChunkGeo(T));
+      const houseWall=this.material('MeshBasicMaterial',{color:'#ffffff',side:T.DoubleSide});
+      const houseRoof=this.material('MeshBasicMaterial',{color:'#7a736c',side:T.DoubleSide});
+      const houseWin=this.material('MeshBasicMaterial',{color:'#2a3c48',side:T.DoubleSide});
+      this.houseChunks=this.batch('blast-exploding-house-chunks',houseGeo,[houseWall,houseRoof,houseWin],maxHouseChunks,8);
+
+      // Incandescent flying fireballs & burning ember streaks
+      const sparkGeo=this.geometry(new T.BoxGeometry(0.45,0.45,2.4));
+      this.fireSparks=this.batch('blast-fire-sparks',sparkGeo,
+        this.material('MeshBasicMaterial',{color:'#ffbd4a',transparent:true,opacity:.95,depthWrite:false,blending:T.AdditiveBlending}),maxFireSparks,11);
+
       // Fiery golden-rimmed glass fragments bursting above the breached cell
       const shard=this.geometry(makeBeveledGlassGeo(T,[[-.54,-.24],[.58,-.14],[.14,.42],[-.32,.34]],.15,.90));
       const shardBlastFace=this.material('MeshBasicMaterial',{color:'#ffbd63',transparent:true,opacity:.68,depthWrite:false,side:T.DoubleSide,forceSinglePass:true});
@@ -813,22 +1066,139 @@
         });
       }
       const carPieces = [];
-      const nCars = mobile ? 6 : 12;
+      const nCars = mobile ? 6 : 14;
       for (let i = 0; i < nCars; i++) {
         const ang = (i / nCars) * Math.PI * 2 + (rng() - 0.5) * 0.5;
         const dist = 8 + rng() * 28;
         carPieces.push({
-          delay: 0.17 + (dist / 45) * 0.25 + rng() * 0.08,
+          delay: 0.14 + (dist / 45) * 0.22 + rng() * 0.08,
           x0: Math.cos(ang) * dist,
           y0: Math.sin(ang) * dist,
           z0: -elevation + 0.9,
-          vx: Math.cos(ang) * (7 + rng() * 14),
-          vy: Math.sin(ang) * (7 + rng() * 14),
-          vz: 11 + rng() * 13,
-          scale: 1.8 + rng() * 1.9,
-          wx: (rng() - 0.5) * 11,
-          wy: (rng() - 0.5) * 10,
+          vx: Math.cos(ang) * (12 + rng() * 24),
+          vy: Math.sin(ang) * (12 + rng() * 24),
+          vz: 18 + rng() * 24,
+          scale: 2.0 + rng() * 2.2,
+          wx: (rng() - 0.5) * 14,
+          wy: (rng() - 0.5) * 12,
           rz0: ang
+        });
+      }
+      // 3D upturned jagged crater rim slabs ringing the excavated pit
+      const craterRimPieces = [];
+      const nRimChunks = mobile ? 14 : 26;
+      const craterRadius = clamp(unit * 0.62, 42, 74);
+      for (let i = 0; i < nRimChunks; i++) {
+        const ang = (i / nRimChunks) * Math.PI * 2 + (rng() - 0.5) * 0.22;
+        const r = craterRadius * (0.31 + rng() * 0.11);
+        craterRimPieces.push({
+          ang,
+          x: Math.cos(ang) * r,
+          y: Math.sin(ang) * r,
+          sx: 4.5 + rng() * 5.2,
+          sy: 3.4 + rng() * 4.0,
+          sz: 2.2 + rng() * 3.0,
+          tilt: 0.42 + rng() * 0.55,
+          delay: 0.06 + rng() * 0.12
+        });
+      }
+      // Blasted flying cars (sedans/taxis flung violently sky-high & tumbling outward!)
+      const flyingCars = [];
+      const nFlyCars = mobile ? 5 : 10;
+      const carPalette = ['#f2c835', '#eceef0', '#d9483b', '#3d7cc9', '#8a959e', '#f5b82e'];
+      for (let i = 0; i < nFlyCars; i++) {
+        const ang = (i / nFlyCars) * Math.PI * 2 + (rng() - 0.5) * 0.42;
+        const dist = 6 + rng() * 22;
+        flyingCars.push({
+          delay: 0.10 + rng() * 0.18,
+          x0: Math.cos(ang) * dist,
+          y0: Math.sin(ang) * dist,
+          z0: -elevation + 0.9,
+          vx: Math.cos(ang) * (24 + rng() * 46),
+          vy: Math.sin(ang) * (24 + rng() * 46),
+          vz: 28 + rng() * 30,
+          g: 27 + rng() * 7,
+          scale: 1.55 + rng() * 0.35,
+          rx0: rng() * Math.PI,
+          ry0: rng() * Math.PI,
+          rz0: ang,
+          wx: (rng() < 0.5 ? -1 : 1) * (4.2 + rng() * 5.5),
+          wy: (rng() < 0.5 ? -1 : 1) * (3.8 + rng() * 5.2),
+          wz: (rng() - 0.5) * 6.5,
+          color: carPalette[i % carPalette.length]
+        });
+      }
+      // Blasted flying Taiwanese scooters scattering wildly in all directions!
+      const flyingScooters = [];
+      const nScooters = mobile ? 10 : 22;
+      const scooterPalette = ['#e03c31', '#f2f4f5', '#2c6fc2', '#262b30', '#f5c231', '#45a88e'];
+      for (let i = 0; i < nScooters; i++) {
+        const ang = (i / nScooters) * Math.PI * 2 + (rng() - 0.5) * 0.45;
+        const dist = 5 + rng() * 26;
+        flyingScooters.push({
+          delay: 0.08 + rng() * 0.24,
+          x0: Math.cos(ang) * dist,
+          y0: Math.sin(ang) * dist,
+          z0: -elevation + 0.7,
+          vx: Math.cos(ang) * (22 + rng() * 52),
+          vy: Math.sin(ang) * (22 + rng() * 52),
+          vz: 24 + rng() * 32,
+          g: 26 + rng() * 8,
+          scale: 2.1 + rng() * 0.55,
+          rx0: rng() * Math.PI,
+          ry0: rng() * Math.PI,
+          rz0: ang,
+          wx: (rng() < 0.5 ? -1 : 1) * (6.5 + rng() * 7.5),
+          wy: (rng() < 0.5 ? -1 : 1) * (5.5 + rng() * 7.0),
+          wz: (rng() - 0.5) * 8.5,
+          color: scooterPalette[i % scooterPalette.length]
+        });
+      }
+      // Exploding architectural house chunks (walls + windows + roof slabs) bursting outward in 2 waves!
+      const houseChunks = [];
+      const nHouses = mobile ? 14 : 28;
+      const housePalette = ['#d6c3a5', '#c29d84', '#cbbda8', '#b8b4aa', '#d8cab4'];
+      for (let i = 0; i < nHouses; i++) {
+        const rear = i >= Math.ceil(nHouses / 2);
+        const ang = (i / nHouses) * Math.PI * 2 + (rng() - 0.5) * 0.35;
+        const dist = rear ? (26 + rng() * 34) : (10 + rng() * 18);
+        houseChunks.push({
+          row: rear ? 'rear' : 'front',
+          delay: rear ? (0.36 + rng() * 0.34) : (0.12 + rng() * 0.20),
+          x0: Math.cos(ang) * dist,
+          y0: Math.sin(ang) * dist,
+          z0: -elevation + 4.5 + rng() * 9.5,
+          vx: Math.cos(ang) * (18 + rng() * 36),
+          vy: Math.sin(ang) * (18 + rng() * 36),
+          vz: 18 + rng() * 28,
+          g: 25 + rng() * 7,
+          sx: 3.8 + rng() * 3.8,
+          sy: 3.4 + rng() * 3.4,
+          sz: 3.2 + rng() * 3.6,
+          rx0: rng() * Math.PI,
+          ry0: rng() * Math.PI,
+          rz0: ang,
+          wx: (rng() - 0.5) * 6.5,
+          wy: (rng() - 0.5) * 6.5,
+          wz: (rng() - 0.5) * 5.2,
+          color: housePalette[i % housePalette.length]
+        });
+      }
+      // Blazing incandescent fireball sparks & ember streaks shooting through the explosion!
+      const fireSparks = [];
+      const nSparks = mobile ? 32 : 72;
+      for (let i = 0; i < nSparks; i++) {
+        const ang = rng() * Math.PI * 2;
+        const elev = 0.35 + rng() * 0.95;
+        const spd = 34 + rng() * 68;
+        fireSparks.push({
+          delay: rng() * 0.22,
+          life: 0.75 + rng() * 0.95,
+          vx: Math.cos(ang) * spd * Math.cos(elev),
+          vy: Math.sin(ang) * spd * Math.cos(elev),
+          vz: 30 + spd * Math.sin(elev),
+          g: 34 + rng() * 16,
+          scale: 1.2 + rng() * 2.2
         });
       }
       // Volumetric mushroom cloud stem + toroidal cap + crown puffs (tall sculpted stature, seeded by fxSeed!)
@@ -905,17 +1275,28 @@
         still: this.reduced,
         mobile,
         fxSeed: this.fxSeed,
+        craterSeed: +(rng() * 100).toFixed(3),
+        craterRadius,
         blastShards,
         dust,
         facadePieces,
         signPieces,
         carPieces,
+        craterRimPieces,
+        flyingCars,
+        flyingScooters,
+        houseChunks,
+        fireSparks,
         cloudPuffs,
         lingerPuffs,
         lidPopped: true,
         summary: {
           hitIndex: index,
           fxSeed: this.fxSeed,
+          craterRadiusM: +craterRadius.toFixed(1),
+          flyingCarsCount: nFlyCars,
+          flyingScootersCount: nScooters,
+          houseChunksCount: nHouses,
           frontFacadeCount: nFront,
           rearFacadeCount: nRear,
           frontMinDelayMs: Math.round(Math.min(...facadePieces.filter(p => p.row === 'front').map(p => p.delay)) * 1000),
@@ -937,7 +1318,8 @@
       clearTimeout(this.stillHitTimer);this.stillHitTimer=null;this.blast=null;
       if(this.wave)this.wave.visible=false;
       if(this.streetFlash)this.streetFlash.visible=false;
-      for(const b of [this.shards,this.facadeDebris,this.signDebris,this.carDebris,this.streetDust,this.cloudCore,this.cloudMid,this.cloudTop]){
+      if(this.crater)this.crater.visible=false;
+      for(const b of [this.shards,this.facadeDebris,this.signDebris,this.carDebris,this.craterRim,this.flyingCars,this.flyingScooters,this.houseChunks,this.fireSparks,this.streetDust,this.cloudCore,this.cloudMid,this.cloudTop]){
         if(b){b.count=0;b.instanceMatrix.needsUpdate=true;}
       }
       this.dirty=true;
@@ -1018,11 +1400,11 @@
           }
         }
         if(cell.open || exposedMine){
-          // Leave the blown-open hit cell floor clear during the active blast so the player looks straight down onto the street.
-          if(!(isBlastHit && blastAgeSec < 3.6)){
+          // Leave the blown-open hit cell completely clear so the excavated charred crater & cracks stay visible straight through the breach!
+          if(!isBlastHit){
             this.place(this.floorBatch,c.x,c.y,this.floor,this.cellW*.974,this.cellH*.974,.32);
           }
-          if(exposedMine && !(isBlastHit && blastAgeSec < 1.9))this.label('mine',c,this.floor+.22);
+          if(exposedMine && !isBlastHit)this.label('mine',c,this.floor+.22);
           else if(!exposedMine && cell.adjacent && f>.22)this.label(cell.adjacent,c,this.floor+.22,progress);
         }
         if(!cell.open && cell.mark==='flag')this.markers(c);
@@ -1047,8 +1429,9 @@
       const night=this.nightFactor||0;
 
       // Reset all blast instanced batches each frame
-      const batches=[this.shards,this.facadeDebris,this.signDebris,this.carDebris,this.streetDust,this.cloudCore,this.cloudMid,this.cloudTop];
+      const batches=[this.shards,this.facadeDebris,this.signDebris,this.carDebris,this.craterRim,this.flyingCars,this.flyingScooters,this.houseChunks,this.fireSparks,this.streetDust,this.cloudCore,this.cloudMid,this.cloudTop];
       for(const m of batches) if(m) m.count=0;
+      const tmpColor=this._tmpColor || (this._tmpColor = new this.T.Color());
 
       // Keep board hit-cell lid pop redrawing through 0.48s and mine icon reveal at 1.9s
       if(!still && (elapsedSec<0.50 || (elapsedSec>=1.85 && elapsedSec<2.0))) this.dirty=true;
@@ -1062,6 +1445,7 @@
 
       if(still){
         if(this.streetFlash)this.streetFlash.visible=false;
+        if(this.crater)this.crater.visible=false;
         for(const m of batches) if(m) m.instanceMatrix.needsUpdate=true;
         if(this.stillHitTimer===null)this.stillHitTimer=setTimeout(()=>{
           this.stopBlast();this.request();
@@ -1071,6 +1455,34 @@
 
       const u1=this.xEdges[this.cols], u2=this.xEdges[0], v1=this.yEdges[0], v2=this.yEdges[this.rows];
       const groundZ=-elevation+0.55;
+
+      // 1.5) Deep 3D parallax-excavated blast crater + scorched black road + glowing radial cracks (persists through lingering smoke!)
+      if(this.crater){
+        const crDiam=b.craterRadius*2.65;
+        const maxW=Math.min(crDiam, Math.max(32, Math.min(c.x-u1, u2-c.x)*2));
+        const maxH=Math.min(crDiam, Math.max(32, Math.min(c.y-v1, v2-c.y)*2));
+        const safeDiam=Math.max(58, Math.min(crDiam, Math.max(maxW, maxH)));
+        this.crater.visible=elapsedSec>=0.04;
+        this.crater.position.set(clamp(c.x, u1+safeDiam*0.25, u2-safeDiam*0.25), clamp(c.y, v1+safeDiam*0.25, v2-safeDiam*0.25), groundZ+0.35);
+        this.crater.scale.set(safeDiam, safeDiam, 1);
+        const cu=this.crater.material.uniforms;
+        cu.uAge.value=elapsedSec;
+        cu.uHeat.value=clamp(1.25 - elapsedSec*0.32, 0.34, 1.25);
+        cu.uNight.value=night;
+        cu.uSeed.value=b.craterSeed;
+      }
+      // 3D upturned jagged asphalt & subsoil crater rim slabs erupting around the pit lip
+      if(this.craterRim){
+        for(const r of b.craterRimPieces){
+          const age=elapsedSec-r.delay;
+          if(age<0) continue;
+          const pop=1-Math.pow(1-clamp(age/0.22,0,1),2.5);
+          const x=clamp(c.x+r.x, u1+3, u2-3);
+          const y=clamp(c.y+r.y, v1+3, v2-3);
+          const z=groundZ+r.sz*0.42*pop;
+          this.place(this.craterRim,x,y,z,r.sx*pop,r.sy*pop,r.sz*pop,r.ang,r.tilt*pop,0);
+        }
+      }
 
       // 2) Secondary street-level flash right beneath breached hole (0.14..0.78s)
       if(this.streetFlash){
@@ -1163,18 +1575,110 @@
         this.place(this.signDebris,x,y,z,p.scale*fade,p.scale*0.8*fade,p.scale*fade,rz,rx,ry);
       }
 
-      // 7) Street-level bounced metallic car/prop fragments (0.17..1.85s)
+      // 7) Street-level bounced metallic car/prop fragments (0.14..2.0s)
       for(const p of b.carPieces){
         const age=elapsedSec-p.delay;
-        if(age<0 || age>1.55) continue;
-        const f=age/1.55;
-        const fade=1-smooth(clamp((f-0.72)/0.28,0,1));
+        if(age<0 || age>1.85) continue;
+        const f=age/1.85;
+        const fade=1-smooth(clamp((f-0.76)/0.24,0,1));
         if(fade<=0.02) continue;
-        const x=clamp(c.x+p.x0+p.vx*age*(1-0.28*f),u1+2,u2-2);
-        const y=clamp(c.y+p.y0+p.vy*age*(1-0.28*f),v1+2,v2-2);
-        let z=p.z0+p.vz*age-13.5*age*age;
-        if(z<groundZ+0.4) z=groundZ+0.4+(groundZ+0.4-z)*0.22*Math.max(0,1-f);
-        this.place(this.carDebris,x,y,z,p.scale*fade,p.scale*fade,p.scale*fade,p.rz0+age*4,p.wx*age,p.wy*age);
+        const x=clamp(c.x+p.x0+p.vx*age*(1-0.25*f),u1+2,u2-2);
+        const y=clamp(c.y+p.y0+p.vy*age*(1-0.25*f),v1+2,v2-2);
+        let z=p.z0+p.vz*age-14.5*age*age;
+        if(z<groundZ+0.4) z=groundZ+0.4+(groundZ+0.4-z)*0.24*Math.max(0,1-f);
+        this.place(this.carDebris,x,y,z,p.scale*fade,p.scale*fade,p.scale*fade,p.rz0+age*4.8,p.wx*age,p.wy*age);
+      }
+
+      // 7.2) Blasted flying cars (sedans & taxis flung sky-high, tumbling outward, crashing onto street!)
+      if(this.flyingCars){
+        for(const p of b.flyingCars){
+          const age=elapsedSec-p.delay;
+          if(age<0 || age>2.45) continue;
+          const f=age/2.45;
+          const fade=1-smooth(clamp((f-0.84)/0.16,0,1));
+          if(fade<=0.02) continue;
+          const x=clamp(c.x+p.x0+p.vx*age*(1-0.22*f),u1+4,u2-4);
+          const y=clamp(c.y+p.y0+p.vy*age*(1-0.22*f),v1+4,v2-4);
+          let z=p.z0+p.vz*age-0.5*p.g*age*age;
+          let spin=1;
+          if(z<groundZ+0.9){
+            const over=(groundZ+0.9)-z;
+            z=groundZ+0.9+Math.min(6.5,over*0.26*Math.max(0,1-f*1.15));
+            spin=0.45;
+          }
+          const idx=this.flyingCars.count;
+          this.place(this.flyingCars,x,y,z,p.scale*fade,p.scale*fade,p.scale*fade,p.rz0+p.wz*age*spin,p.rx0+p.wx*age*spin,p.ry0+p.wy*age*spin);
+          tmpColor.set(p.color);
+          this.flyingCars.setColorAt(idx,tmpColor);
+        }
+        if(this.flyingCars.instanceColor) this.flyingCars.instanceColor.needsUpdate=true;
+      }
+
+      // 7.4) Blasted flying Taiwanese scooters scattering wildly in all directions!
+      if(this.flyingScooters){
+        for(const p of b.flyingScooters){
+          const age=elapsedSec-p.delay;
+          if(age<0 || age>2.35) continue;
+          const f=age/2.35;
+          const fade=1-smooth(clamp((f-0.82)/0.18,0,1));
+          if(fade<=0.02) continue;
+          const x=clamp(c.x+p.x0+p.vx*age*(1-0.24*f),u1+3,u2-3);
+          const y=clamp(c.y+p.y0+p.vy*age*(1-0.24*f),v1+3,v2-3);
+          let z=p.z0+p.vz*age-0.5*p.g*age*age;
+          let spin=1;
+          if(z<groundZ+0.5){
+            const over=(groundZ+0.5)-z;
+            z=groundZ+0.5+Math.min(5.0,over*0.25*Math.max(0,1-f*1.2));
+            spin=0.40;
+          }
+          const idx=this.flyingScooters.count;
+          this.place(this.flyingScooters,x,y,z,p.scale*fade,p.scale*fade,p.scale*fade,p.rz0+p.wz*age*spin,p.rx0+p.wx*age*spin,p.ry0+p.wy*age*spin);
+          tmpColor.set(p.color);
+          this.flyingScooters.setColorAt(idx,tmpColor);
+        }
+        if(this.flyingScooters.instanceColor) this.flyingScooters.instanceColor.needsUpdate=true;
+      }
+
+      // 7.6) Exploding house chunks (windowed building walls + roof slabs bursting apart & crashing down!)
+      if(this.houseChunks){
+        for(const p of b.houseChunks){
+          const age=elapsedSec-p.delay;
+          if(age<0 || age>2.45) continue;
+          const f=age/2.45;
+          const fade=1-smooth(clamp((f-0.82)/0.18,0,1));
+          if(fade<=0.02) continue;
+          const x=clamp(c.x+p.x0+p.vx*age*(1-0.26*f),u1+4,u2-4);
+          const y=clamp(c.y+p.y0+p.vy*age*(1-0.26*f),v1+4,v2-4);
+          let z=p.z0+p.vz*age-0.5*p.g*age*age;
+          let spin=1;
+          if(z<groundZ+1.4){
+            const over=(groundZ+1.4)-z;
+            z=groundZ+1.4+Math.min(4.2,over*0.18*Math.max(0,1-f*1.3));
+            spin=0.30;
+          }
+          const idx=this.houseChunks.count;
+          this.place(this.houseChunks,x,y,z,p.sx*fade,p.sy*fade,p.sz*fade,p.rz0+p.wz*age*spin,p.rx0+p.wx*age*spin,p.ry0+p.wy*age*spin);
+          tmpColor.set(p.color);
+          this.houseChunks.setColorAt(idx,tmpColor);
+        }
+        if(this.houseChunks.instanceColor) this.houseChunks.instanceColor.needsUpdate=true;
+      }
+
+      // 7.8) Blazing incandescent fireball sparks & burning embers arcing through the sky!
+      if(this.fireSparks){
+        for(const s of b.fireSparks){
+          const age=elapsedSec-s.delay;
+          if(age<0 || age>s.life) continue;
+          const f=age/s.life;
+          const fade=1-smooth(clamp((f-0.55)/0.45,0,1));
+          const x=clamp(c.x+s.vx*age*(1-0.15*f),u1+2,u2-2);
+          const y=clamp(c.y+s.vy*age*(1-0.15*f),v1+2,v2-2);
+          const z=Math.max(groundZ+0.5, -elevation+4+s.vz*age-0.5*s.g*age*age);
+          const vzCur=s.vz-s.g*age;
+          const pitch=Math.atan2(Math.hypot(s.vx,s.vy), vzCur);
+          const yaw=Math.atan2(s.vy,s.vx);
+          this.place(this.fireSparks,x,y,z,s.scale*fade,s.scale*fade,s.scale*(1.2+0.8*fade),yaw,pitch,0);
+        }
       }
 
       // 8) Volumetric rising smoke stem -> rooftop-above sculpted mushroom cloud cap (0.42..2.5s+) + lingering tail smoke!
@@ -1311,7 +1815,13 @@
         elapsedMs: b ? Math.round(performance.now() - b.time) : 0,
         waveVisible: !!this.wave?.visible,
         streetFlashVisible: !!this.streetFlash?.visible,
+        craterVisible: !!this.crater?.visible,
+        craterRim: this.craterRim?.count || 0,
         blastShards: this.shards?.count || 0,
+        flyingCars: this.flyingCars?.count || 0,
+        flyingScooters: this.flyingScooters?.count || 0,
+        houseChunks: this.houseChunks?.count || 0,
+        fireSparks: this.fireSparks?.count || 0,
         facadeDebris: this.facadeDebris?.count || 0,
         signDebris: this.signDebris?.count || 0,
         carDebris: this.carDebris?.count || 0,

@@ -109,19 +109,19 @@ svg use { pointer-events: none; }
 /* Shockwave visual-only jolt on map canvas + non-interactive HUD panels (never shifts clickable buttons!) */
 @keyframes blast-cam-jolt {
   0%   { transform: translate3d(0, 0, 0) scale(1); }
-  12%  { transform: translate3d(-11px, 9px, 0) scale(1.016); }
-  26%  { transform: translate3d(10px, -8px, 0) scale(1.013); }
-  42%  { transform: translate3d(-7px, 5px, 0) scale(1.009); }
-  58%  { transform: translate3d(5px, -4px, 0) scale(1.005); }
-  76%  { transform: translate3d(-3px, 2px, 0) scale(1.002); }
+  10%  { transform: translate3d(-15px, 12px, 0) scale(1.024); }
+  22%  { transform: translate3d(14px, -10px, 0) scale(1.018); }
+  36%  { transform: translate3d(-10px, 8px, 0) scale(1.012); }
+  52%  { transform: translate3d(7px, -6px, 0) scale(1.007); }
+  70%  { transform: translate3d(-4px, 3px, 0) scale(1.003); }
   100% { transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes blast-hud-jolt {
   0%   { transform: translate3d(0, 0, 0); border-color: var(--line); }
-  12%  { transform: translate3d(-7px, 6px, 0); border-color: rgba(255, 199, 131, .92); box-shadow: 0 0 22px rgba(255, 142, 54, .42); }
-  28%  { transform: translate3d(7px, -5px, 0); border-color: rgba(255, 199, 131, .76); }
-  46%  { transform: translate3d(-5px, 3px, 0); border-color: rgba(255, 199, 131, .52); }
-  68%  { transform: translate3d(3px, -2px, 0); border-color: rgba(255, 199, 131, .34); }
+  10%  { transform: translate3d(-9px, 8px, 0); border-color: rgba(255, 199, 131, .98); box-shadow: 0 0 28px rgba(255, 126, 36, .58); }
+  24%  { transform: translate3d(9px, -7px, 0); border-color: rgba(255, 199, 131, .84); }
+  42%  { transform: translate3d(-6px, 4px, 0); border-color: rgba(255, 199, 131, .60); }
+  66%  { transform: translate3d(4px, -3px, 0); border-color: rgba(255, 199, 131, .36); }
   100% { transform: translate3d(0, 0, 0); border-color: var(--line); }
 }
 .game-shell.is-blast-shake #world canvas {

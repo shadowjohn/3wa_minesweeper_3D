@@ -332,25 +332,26 @@
       this.stop();
       const now = this.context.currentTime;
       const pitchVar = 0.94 + blastRng() * 0.12;
-      // Stage 1 (0ms): single punch aligned to first visible hit-cell flash & lid pop
-      this.tone(now, p.impactSub[0] * pitchVar, p.impactSub[1], 1.35, 0.80, 'sine', 3, 0.003);
-      this.tone(now, p.impactSub[0] * 1.55 * pitchVar, p.impactSub[1] * 1.15, 0.92, 0.34, 'triangle', 3, 0.004);
-      this.grain(now, p.impactNoise[0] * pitchVar, p.impactNoise[1], 0.42, 0.66, 'bandpass', 1.4, 3, 0.002);
-      // Stage 2 (180–780ms): shockwave rumble & building facade groan
-      this.tone(now + 0.18, p.impactMid[0] * 0.85 * pitchVar, p.impactMid[1] * 0.78, 0.68, 0.36, 'sawtooth', 3, 0.018);
-      this.grain(now + 0.16, 480 * pitchVar, 72, 1.18, 0.56, 'lowpass', 1.1, 3, 0.025);
-      // Stage 3 (240–1420ms): staggered glass clinks, metallic sign clatter & masonry thuds
+      // Stage 1 (0ms): thunderous single detonation crack + deep cratering sub-drop aligned to 0ms flash
+      this.tone(now, p.impactSub[0] * 1.15 * pitchVar, p.impactSub[1] * 0.72, 1.55, 0.85, 'sine', 3, 0.002);
+      this.tone(now, p.impactSub[0] * 1.65 * pitchVar, p.impactSub[1] * 1.05, 1.05, 0.42, 'triangle', 3, 0.003);
+      this.grain(now, p.impactNoise[0] * 1.15 * pitchVar, p.impactNoise[1] * 0.75, 0.52, 0.76, 'bandpass', 1.2, 3, 0.0015);
+      // Stage 2 (140–960ms): ground-splitting fissure crack + concrete/building collapse roar
+      this.tone(now + 0.14, p.impactMid[0] * 0.92 * pitchVar, p.impactMid[1] * 0.65, 0.85, 0.44, 'sawtooth', 3, 0.014);
+      this.grain(now + 0.13, 620 * pitchVar, 58, 1.45, 0.68, 'lowpass', 1.0, 3, 0.018);
+      // Stage 3 (220–1550ms): staggered car/scooter metallic crashes, masonry thuds & glass rain
       for (let i = 0; i < tailOffsets.length; i++) {
         const dt = tailOffsets[i];
         const f = (p.dropBand[0] * 0.72 + blastRng() * (p.dropBand[1] - p.dropBand[0] * 0.52)) * pitchVar;
-        const vol = (0.16 + blastRng() * 0.08) * (1 - i / (tailOffsets.length + 2.5));
+        const vol = (0.19 + blastRng() * 0.09) * (1 - i / (tailOffsets.length + 2.5));
         if (i % 3 === 2) {
-          // Masonry / facade slab thud
-          this.tone(now + dt, (140 + blastRng() * 85) * pitchVar, 46, 0.14, vol * 1.25, 'triangle', 2, 0.004);
+          // Heavy house chunk / vehicle smash thud
+          this.tone(now + dt, (155 + blastRng() * 95) * pitchVar, 38, 0.19, vol * 1.38, 'triangle', 2, 0.003);
+          this.grain(now + dt, 780, 140, 0.09, vol * 0.95, 'bandpass', 1.6, 1, 0.003);
         } else {
-          // Tempered glass & metallic sign clink
-          this.tone(now + dt, f, f * 0.96, 0.058 + blastRng() * 0.036, vol, 'sine', 2, 0.002);
-          if (i % 2 === 0) this.grain(now + dt, f, f * 0.55, 0.038, vol * 0.82, 'bandpass', 2.4, 1, 0.002);
+          // Tempered glass & metallic vehicle/sign crash clink
+          this.tone(now + dt, f, f * 0.95, 0.064 + blastRng() * 0.040, vol, 'sine', 2, 0.002);
+          if (i % 2 === 0) this.grain(now + dt, f, f * 0.52, 0.044, vol * 0.88, 'bandpass', 2.2, 1, 0.002);
         }
       }
       this.lastCueSummary.activeVoices = this.sources.size;

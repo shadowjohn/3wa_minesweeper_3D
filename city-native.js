@@ -662,18 +662,24 @@
       return { ...this.lastBlastDiag };
     }
     vehicleBounce(vx, vz, isBus, elapsedSec) {
-      if (!this.blast || this.reduced || elapsedSec <= 0 || elapsedSec > 2.4) return { y: 0, rx: 0, rz: 0 };
-      const dist = Math.hypot(vx - this.blast.x, vz - this.blast.z);
-      const delay = Math.min(0.68, Math.max(0.15, dist / 160));
+      if (!this.blast || this.reduced || elapsedSec <= 0 || elapsedSec > 2.45) return { dx: 0, dz: 0, y: 0, rx: 0, rz: 0 };
+      const diffX = vx - this.blast.x, diffZ = vz - this.blast.z;
+      const dist = Math.hypot(diffX, diffZ) || 1;
+      const delay = Math.min(0.62, Math.max(0.10, dist / 180));
       const localT = elapsedSec - delay;
-      if (localT <= 0 || localT > 1.25) return { y: 0, rx: 0, rz: 0 };
-      const u = localT / 1.25;
-      const falloff = Math.max(0.35, 1 - dist / 540);
-      const amp = (isBus ? 0.92 : 1.48) * falloff;
-      const y = amp * Math.abs(Math.sin(u * Math.PI * 1.5)) * Math.exp(-u * 2.4);
-      const rx = Math.sin(u * Math.PI * 2.2) * Math.exp(-u * 2.7) * (isBus ? 0.12 : 0.22) * falloff;
-      const rz = Math.cos(u * Math.PI * 2.7) * Math.exp(-u * 2.7) * (isBus ? 0.09 : 0.16) * falloff;
-      return { y, rx, rz };
+      if (localT <= 0 || localT > 1.75) return { dx: 0, dz: 0, y: 0, rx: 0, rz: 0 };
+      const u = localT / 1.75;
+      const falloff = Math.max(0.38, 1 - dist / 580);
+      // Violent radial blast launch + multi-bounce tumble, returning cleanly to 0 at end
+      const amp = (isBus ? 4.2 : 9.8) * falloff;
+      const arc = Math.abs(Math.sin(u * Math.PI * 1.65)) * Math.exp(-u * 1.85);
+      const y = amp * arc;
+      const push = (isBus ? 4.5 : 11.5) * falloff * Math.sin(u * Math.PI) * Math.exp(-u * 0.9);
+      const dx = (diffX / dist) * push;
+      const dz = (diffZ / dist) * push;
+      const rx = Math.sin(u * Math.PI * 3.1) * Math.exp(-u * 1.9) * (isBus ? 0.52 : 1.65) * falloff;
+      const rz = Math.cos(u * Math.PI * 3.5) * Math.exp(-u * 1.9) * (isBus ? 0.42 : 1.35) * falloff;
+      return { dx, dz, y, rx, rz };
     }
     updateActors() {
       const t=this.clock;
@@ -687,15 +693,15 @@
       const bCar=this.vehicleBounce(carPose.x,carPose.z,false,blastSec);
       const bCab=this.vehicleBounce(cabPose.x,cabPose.z,false,blastSec);
       const bCross=this.vehicleBounce(cross.lane,cross.x,false,blastSec);
-      this.bus.position.set(busPose.x,.035+bBus.y,busPose.z);
+      this.bus.position.set(busPose.x+bBus.dx,.035+bBus.y,busPose.z+bBus.dz);
       this.bus.rotation.set(bBus.rx,busPose.yaw,bBus.rz);
-      this.car.position.set(carPose.x,.035+bCar.y,carPose.z);
+      this.car.position.set(carPose.x+bCar.dx,.035+bCar.y,carPose.z+bCar.dz);
       this.car.rotation.set(bCar.rx,carPose.yaw,bCar.rz);
-      this.crossCar.position.set(cross.lane,.035+bCross.y,cross.x);
+      this.crossCar.position.set(cross.lane+bCross.dx,.035+bCross.y,cross.x+bCross.dz);
       this.crossCar.rotation.set(bCross.rx,-Math.PI/2,bCross.rz);
       const sedan=this.models.sedan?.model, taxi=this.models.taxi?.model;
-      if (sedan) {sedan.position.set(carPose.x,.035+bCar.y,carPose.z); sedan.rotation.set(bCar.rx,carPose.yaw-Math.PI/2,bCar.rz);}
-      if (taxi) {taxi.position.set(cabPose.x,.035+bCab.y,cabPose.z); taxi.rotation.set(bCab.rx,cabPose.yaw-Math.PI/2,bCab.rz);}
+      if (sedan) {sedan.position.set(carPose.x+bCar.dx,.035+bCar.y,carPose.z+bCar.dz); sedan.rotation.set(bCar.rx,carPose.yaw-Math.PI/2,bCar.rz);}
+      if (taxi) {taxi.position.set(cabPose.x+bCab.dx,.035+bCab.y,cabPose.z+bCab.dz); taxi.rotation.set(bCab.rx,cabPose.yaw-Math.PI/2,bCab.rz);}
       this.swayingSigns?.update(this.reduced ? null : this.blast, blastSec);
       const bounces=[bBus.y,bCar.y,bCab.y,bCross.y];
       this.lastBlastDiag={

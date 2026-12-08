@@ -735,24 +735,28 @@
       const cars=this.traffic.filter(v=>!v.terminal).map(v=>this.carPose(v)).filter(p=>!occupiedBySample(p.x,p.y));
       for(const {p} of this.nearest(cars,eye,eye.mobile?27:53,radius)){
         const vehicle=p.v.bus?b.buses:b.cars;
-        let bounceZ=0, tilt=0;
+        let bounceZ=0, tilt=0, pushX=0, pushY=0;
         if(blastOn){
-          const dist=Math.hypot(p.x-this.blast.x,p.y-this.blast.y);
-          if(dist<360){
-            const delay=clamp(dist/160,0.16,0.75);
+          const dx=p.x-this.blast.x, dy=p.y-this.blast.y;
+          const dist=Math.hypot(dx,dy)||1;
+          if(dist<420){
+            const delay=clamp(dist/180,0.10,0.68);
             const lt=blastSec-delay;
-            if(lt>0&&lt<1.2){
-              const u=lt/1.2, falloff=Math.max(0.32,1-dist/360);
-              const amp=(p.v.bus?0.9:1.45)*falloff;
-              bounceZ=amp*Math.abs(Math.sin(u*Math.PI*1.5))*Math.exp(-u*2.4);
-              tilt=Math.sin(u*Math.PI*2.2)*Math.exp(-u*2.7)*0.22*falloff;
+            if(lt>0&&lt<1.75){
+              const u=lt/1.75, falloff=Math.max(0.35,1-dist/420);
+              const amp=(p.v.bus?4.2:9.5)*falloff;
+              bounceZ=amp*Math.abs(Math.sin(u*Math.PI*1.65))*Math.exp(-u*1.85);
+              const push=(p.v.bus?4.0:11.0)*falloff*Math.sin(u*Math.PI)*Math.exp(-u*0.9);
+              pushX=(dx/dist)*push; pushY=(dy/dist)*push;
+              tilt=Math.sin(u*Math.PI*3.1)*Math.exp(-u*1.9)*(p.v.bus?0.5:1.55)*falloff;
               if(bounceZ>0.02)reacting++;
               if(bounceZ>maxBounce)maxBounce=bounceZ;
             }
           }
         }
+        const vx=p.x+pushX, vy=p.y+pushY;
         const z=this.heightAt(p.x,p.y,p.z)+.17+bounceZ;
-        this.addInstance(vehicle,p.x,p.y,z,p.angle,1,1,1,p.v.bus?null:this.carColors[Math.floor(rand(p.v.seed+17)*7)],tilt);
+        this.addInstance(vehicle,vx,vy,z,p.angle,1,1,1,p.v.bus?null:this.carColors[Math.floor(rand(p.v.seed+17)*7)],tilt);
         const halfL=p.v.bus?5.55:2.25, halfW=p.v.bus?.92:.66, hZ=p.v.bus?.86:.64;
         const fx=Math.cos(p.angle),fy=Math.sin(p.angle),rx=-fy,ry=fx;
         for(const side of [-1,1]){
