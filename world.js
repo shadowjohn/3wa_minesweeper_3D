@@ -9,6 +9,12 @@
   const metresLatitude = 6378137 * Math.PI / 180;
   const metresLongitude = metresLatitude * Math.cos(rad(center[1]));
   const offset = (at,east,north) => [at[0]+east/metresLongitude,at[1]+north/metresLatitude];
+  // Aim from the park side of 市政北五路 into each block, using offsets in metres.
+  const streetShots = [
+    {label:'惠來路二段 ～ 惠中三街',button:'看西段',east:-25.6,north:13.6,bearing:86,portraitBearing:101,pitch:83.2,height:2.8,distance:14},
+    {label:'惠中三街 ～ 惠中二街',button:'看東段',east:25.9,north:-19,bearing:341,portraitBearing:326,pitch:83.2,height:2.8,distance:14},
+    {label:'市政北五路 · 兩段街廓',button:'俯看街廓',east:-11.3,north:7.4,bearing:36,pitch:61,height:9,distance:151}
+  ];
   const visibleBuildings = ['!=',['get','hide_3d'],true];
   const closedRing = ({west,east,south,north},pad=0) => [
     [west-pad,south-pad],[east+pad,south-pad],[east+pad,north+pad],
@@ -53,8 +59,14 @@
     async openMap() {
       try{
         if(!window.Easymap||!this.reference||!Number.isFinite(this.reference.height))throw new Error('E8 runtime or elevation reference unavailable');
+        const [z,x,y]=this.reference.tile.split('/');
+        const terrainTile=this.reference.terrainUrl
+          .replace('{z}',z).replace('{x}',x).replace('{y}',y);
+        const streetTerrain=new URL('street/terrain-patch.png',document.baseURI).href;
         this.e8=new Easymap(this.host.id,{
           center:{longitude:center[0],latitude:center[1]},zoom:15,pitch:60,bearing:75,
+          // Only the street DEM tile has a graded display version beneath the GLB.
+          transformRequest:(url,type)=>type==='Tile'&&url===terrainTile?{url:streetTerrain}:undefined,
           modelLoading:{decoders:{dracoPath:'/inc/javascript/easymap8/vendor/draco/'}},
           style:{version:8,sources:{},layers:[{id:'backdrop',type:'background',paint:{'background-color':'#8daba9'}}]}
         });
@@ -214,8 +226,13 @@
       return this.map.getCameraTargetElevation()-this.ground+metresPerPixel*focal*Math.cos(pitch);
     }
     updateBoardFade(){
-      const t=clamp((this.eyeHeight()-12)/51,0,1);
-      this.nativeBoard?.setFade?.(.18+.82*t*t*(3-2*t));
+      const eye=this.eyeHeight();
+      // Street shots include an elevated view of both blocks. Fade before reaching it.
+      const t=this.streetActive?clamp((eye-95)/35,0,1):clamp((eye-12)/51,0,1);
+      const opacity=t*t*(3-2*t);
+      const fade=this.streetActive?opacity:.18+.82*opacity;
+      this.nativeBoard?.setFade(fade);
+      if(this.nativeBoard && this.nativeBoard.visible!==(fade>0))this.nativeBoard.setVisible(fade>0);
     }
     home(animated=true){
       this.streetActive=false;this.streetView=0;this.savedCamera=null;this.hover=-1;
@@ -237,12 +254,14 @@
       this.request();
       return this.travel(this.shot(target,18,76,57,distance),920);
     }
+    get nextStreetViewIndex(){return (this.streetView+1)%streetShots.length;}
+    get streetViewLabel(){return streetShots[this.streetView].label;}
+    get nextStreetViewLabel(){return streetShots[this.nextStreetViewIndex].button;}
     streetCamera(){
-      // Park-side camera looking across the actual road at the storefronts.
-      const anchor=this.streetAnchor();
-      if(this.streetView===1)return this.shot(offset(anchor,38.8,-7.8),2.6,272,83.8,12);
-      if(this.streetView===2)return this.shot(anchor,7,74,63,113);
-      return this.shot(offset(anchor,-18.9,-5.9),2.7,86,84,12);
+      const view=streetShots[this.streetView];
+      const aim=offset(this.streetAnchor(),view.east,view.north);
+      const bearing=(this.width<this.height?view.portraitBearing:undefined)??view.bearing;
+      return this.shot(aim,view.height,bearing,view.pitch,view.distance);
     }
     enterStreet(){
       if(!this.map||!this.nativeBoard)return false;
@@ -253,7 +272,7 @@
     }
     nextStreetView(){
       if(!this.streetActive)return this.enterStreet();
-      this.streetView=(this.streetView+1)%3;
+      this.streetView=this.nextStreetViewIndex;
       return this.travel(this.streetCamera(),900);
     }
     leaveStreet(){

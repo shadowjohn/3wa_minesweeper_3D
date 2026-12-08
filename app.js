@@ -133,6 +133,11 @@
     }
   }
 
+  function updateStreetHud() {
+    status(world.streetViewLabel);
+    el('street-angle').textContent = world.nextStreetViewLabel + ' ↗';
+  }
+
   async function showStreet() {
     if (street) { leaveStreet(); return; }
     if (planar) usePlanar(false);
@@ -142,16 +147,16 @@
     el('street-toggle').querySelector('span').textContent = '回棋盤';
     status('前往夏綠地公園側');
     try {
-      const ready = await world.enterStreet();
+      const ready = world.enterStreet() && await world.cityStreet?.ready;
       if (request === transition) {
-        if (ready === false) {
+        if (!ready) {
           leaveStreet();
           status('街景模型未就緒，可回棋盤繼續');
           return;
         }
         el('street-angle').hidden = false;
         el('detail-shot').hidden = true;
-        status('市政北五路 · 模擬車流與行人');
+        updateStreetHud();
       }
     } catch (error) {
       if (request !== transition) return;
@@ -200,7 +205,9 @@
     el('help').open = false;
     if (await world.detail() !== false) status('近看市政北五路上方的棋盤');
   };
-  el('street-angle').onclick = () => { world.nextStreetView(); el('help').open = false; };
+  el('street-angle').onclick = () => {
+    if (world.nextStreetView() !== false) updateStreetHud();
+  };
   el('home').onclick = () => {
     leaveStreet();
     if (planar) usePlanar(false);

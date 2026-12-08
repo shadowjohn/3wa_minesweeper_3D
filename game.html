@@ -7,17 +7,17 @@
   <title>台中城市踩地雷 3D</title>
   <link rel="stylesheet" href="/inc/javascript/easymap8/easymap.css">
   <link rel="stylesheet" href="world.css">
-  <link rel="stylesheet" href="game.css?v=motion-1">
+  <link rel="stylesheet" href="game.css?v=mine3-1">
   <link rel="stylesheet" href="access-board.css">
   <script defer src="/inc/javascript/easymap8/easymap.js"></script>
   <script defer src="game.js"></script>
   <script defer src="terrain-reference.js"></script>
-  <script defer src="city-native.js?v=roof-1"></script>
-  <script defer src="board-native.js?v=motion-1"></script>
-  <script defer src="world.js?v=motion-1"></script>
+  <script defer src="city-native.js?v=mine3-1"></script>
+  <script defer src="board-native.js?v=mine3-1"></script>
+  <script defer src="world.js?v=mine3-1"></script>
   <script defer src="sound.js"></script>
   <script defer src="flat-board.js"></script>
-  <script defer src="app.js?v=motion-1"></script>
+  <script defer src="app.js?v=mine3-1"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -59,6 +59,7 @@
     <div class="lower-hud">
       <div class="feedback">
         <span id="status" role="status">點選第一格開始</span>
+        <button type="button" id="street-angle" hidden>看東段 ↗</button>
         <button type="button" id="skip" hidden><svg><use href="#i-next"/></svg>略過演出</button>
         <button type="button" id="full-motion" hidden>開啟完整動態</button>
       </div>
@@ -83,7 +84,6 @@
             </dl>
             <div class="preferences">
               <button type="button" id="detail-shot"><span>近看格蓋</span>↗</button>
-              <button type="button" id="street-angle" hidden><span>換街景鏡位</span>↗</button>
               <button type="button" id="board-access" aria-pressed="false"><span>平面鍵盤棋盤</span><i></i></button>
               <button type="button" id="audio" aria-pressed="false"><span>音效</span><i></i></button>
               <button type="button" id="motion" aria-pressed="false"><span>減少動態</span><i></i></button>
@@ -93,7 +93,7 @@
         </details>
       </nav>
     </div>
-    <div class="source" id="credit">EasyMap 8 · MINE2 灰模</div>
+    <div class="source" id="credit">EasyMap 8 · MINE3 夏綠地樣板</div>
   </main>
   <noscript>請啟用 JavaScript 以載入台中棋盤。</noscript>
 </body>

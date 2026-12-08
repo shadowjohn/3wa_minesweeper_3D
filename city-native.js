@@ -31,6 +31,108 @@
   function wrap(x, length) {
     return ((x % length) + length) % length;
   }
+  // Local X stations / half road widths are shared with the surveyed Blender
+  // junctions. Offsets stage the demonstration; they are not municipal timings.
+  const junctions=[
+    {x:-93.475,half:5.6,offset:16,through:true},
+    {x:.157,half:4.4,offset:13.5,through:false},
+    {x:62.587,half:5.2,offset:17.5,through:false}
+  ];
+  // Only the western (Huílái) junction is a through road on both sides.
+  const westCrossing=[{x:0,half:8,stop:13,offset:junctions[0].offset}];
+  const mainColor=[2,1,0,0,0,0], sideColor=[0,0,0,2,1,0];
+  function signalPhase(time,junction) {
+    const t=wrap(time+junction.offset,22);
+    if(t<9)return 0;       // main green
+    if(t<11.5)return 1;    // main amber
+    if(t<12.5)return 2;    // clear the junction before releasing cross traffic
+    if(t<18.5)return 3;    // side green
+    if(t<21)return 4;      // side amber
+    return 5;
+  }
+  function moveVehicle(v,dt,time) {
+    const brake=2.9, accel=1.65;
+    const route=v.cross?westCrossing:junctions;
+    const aspects=v.cross?sideColor:mainColor;
+    let available=Infinity;
+    for(const [i,j] of route.entries()){
+      // x is station along the route; the bumper stops .55 m before the paint.
+      const frontStop=j.x-v.dir*((j.stop??j.half+4.55)+.55+v.front);
+      const gap=v.dir*(frontStop-v.x);
+      if(gap<-.001||gap>=available)continue;
+      const color=aspects[signalPhase(time,j)];
+      // At amber, a vehicle too near to brake comfortably clears the junction.
+      if(color===1&&v.speed>.2&&gap<v.speed*v.speed/(2*brake)+v.speed*.25)v.clear=i;
+      if(color!==2&&v.clear!==i)available=Math.max(0,gap);
+    }
+    const target=Math.min(v.cruise,Math.sqrt(2*brake*available));
+    const speed=Math.max(v.speed-brake*dt,Math.min(v.speed+accel*dt,target));
+    const step=(v.speed+speed)*.5*dt;
+    v.speed=available<=step+.015?0:speed;
+    v.x+=v.dir*(v.speed===0&&available<=step+.015?available:step);
+    if(v.clear>=0 && v.dir*(v.x-route[v.clear].x)>route[v.clear].half+v.front)v.clear=-1;
+    const end=v.cross?114:175;
+    if(Math.abs(v.x)>end){v.x=wrap(v.x+end,2*end)-end;v.clear=-1;}
+  }
+
+  // Each lamp is an instance in one unlit mesh. The six main-road housings
+  // belong to the GLB. Add side-road heads at the same posts and illuminate
+  // only the lens facing the corresponding approach.
+  function mountSignals(T,parent) {
+    const lensGeo=new T.CircleGeometry(.155,18), boxGeo=new T.BoxGeometry(1,1,1);
+    const lamps=new T.MeshBasicMaterial({color:0xffffff,toneMapped:false});
+    const housing=new T.MeshStandardMaterial({color:0x454e4d,roughness:.84});
+    const heads=[],brackets=[];
+    for(const [i,j] of junctions.entries()){
+      for(const dir of [-1,1]){
+        heads.push({i,side:false,x:j.x-dir*6-dir*.235,z:dir*3.45,dir,yaw:-dir*Math.PI/2});
+        if(!j.through&&dir<0)continue;
+        // Side-street traffic approaches from the shop side (local -Z);
+        // Huílái Road also has the opposite approach on the park side.
+        const postX=j.x+dir*6, sideX=j.x+dir*2.7, z=-dir*8.7;
+        brackets.push([sideX,5.16,z,1.23,.53,.37],[(postX+sideX)*.5,5.37,z,Math.abs(postX-sideX),.12,.12]);
+        heads.push({i,side:true,x:sideX,z:z-dir*.205,dir,yaw:dir>0?Math.PI:0});
+      }
+    }
+    const lenses=new T.InstancedMesh(lensGeo,lamps,heads.length*3);
+    const mounts=new T.InstancedMesh(boxGeo,housing,brackets.length);
+    const pose=new T.Object3D();
+    for(const [i,b] of brackets.entries()){
+      pose.position.set(b[0],b[1],b[2]);pose.scale.set(b[3],b[4],b[5]);pose.updateMatrix();
+      mounts.setMatrixAt(i,pose.matrix);
+    }
+    pose.scale.set(1,1,1);
+    const dark=['#472522','#483a1d','#1e3932'].map(c=>new T.Color(c));
+    const lit=['#ff4a37','#ffbe2e','#43ff9b'].map(c=>new T.Color(c));
+    for(const [h,item] of heads.entries()){
+      pose.rotation.y=item.yaw;
+      for(let color=0;color<3;color++){
+        const offset=(color-1)*.39*item.dir;
+        pose.position.set(item.x-(item.side?offset:0),5.18,item.z+(item.side?0:offset));
+        pose.updateMatrix();lenses.setMatrixAt(h*3+color,pose.matrix);
+        lenses.setColorAt(h*3+color,dark[color]);
+      }
+    }
+    lenses.name='Junction_signal_lenses';mounts.name='Side_signal_housings_and_brackets';
+    parent.add(mounts,lenses);
+    const phases=[-1,-1,-1];
+    return {phases,update(time){
+      let changed=false;
+      for(const [i,j] of junctions.entries()){
+        const phase=signalPhase(time,j);
+        if(phases[i]===phase)continue;
+        phases[i]=phase;changed=true;
+        for(const [h,item] of heads.entries())if(item.i===i){
+          const on=(item.side?sideColor:mainColor)[phase];
+          for(let c=0;c<3;c++)lenses.setColorAt(h*3+c,(c===on?lit:dark)[c]);
+        }
+      }
+      if(changed)lenses.instanceColor.needsUpdate=true;
+    },dispose(){
+      mounts.removeFromParent();lenses.removeFromParent();mounts.dispose();lenses.dispose();
+      boxGeo.dispose();lensGeo.dispose();housing.dispose();lamps.dispose();
+    }};
+  }
   const walkRoute = { west: -55, east: 46, center: 10.6, radius: .5, ground: .161 };
   // Cumulative metres at each 1/24 of the refined walk cycle. Fit the
   // displacement to the left and right shoe soles during their support phases.
@@ -151,6 +253,12 @@
         this.trafficBounds.extend(localToLngLat(x,y));
       this.items=[]; this.models={}; this.parts={}; this.cleanup=[];
       this.clock=0; this.last=0; this.status='loading'; this.object=null;
+      this.traffic=[
+        {kind:'bus',dir:-1,x:23,lane:-2.7,front:5.615,cruise:5.6,speed:3.0,clear:-1},
+        {kind:'sedan',dir:1,x:-15,lane:3.1,front:2.385,cruise:6.4,speed:2.3,clear:-1},
+        {kind:'taxi',dir:1,x:21,lane:5.95,front:2.312,cruise:7.1,speed:5.5,clear:-1},
+        {kind:'cross',cross:true,dir:1,x:-25,lane:junctions[0].x-2.15,front:2.31,cruise:5.5,speed:3.5,clear:-1}
+      ];
       this.commuterTravel=28; this.commuterPhase=null;
       this.reduced=!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       this.frame=()=>this.renderFrame();
@@ -186,6 +294,12 @@
         this.cleanup.push(fitBuildings(this.object.getObjectByName('Arcades_balconies_glazing_and_shops'),false));
         this.bus=this.object.getObjectByName('Bus');
         this.car=this.object.getObjectByName('Car');
+        this.crossCar=this.car.clone();
+        this.crossCar.name='Huilai_cross_street_car';
+        this.object.add(this.crossCar);
+        this.cleanup.push(()=>this.crossCar.removeFromParent());
+        this.signals=mountSignals(this.context.three.THREE,this.object);
+        this.cleanup.push(()=>this.signals.dispose());
         this.walkers=[0,1,2].map(i=>({
           body:this.object.getObjectByName('Walker_'+i),
           legs:[0,1].map(j=>this.object.getObjectByName('Leg'+i+j)),
@@ -239,13 +353,16 @@
     }
     updateActors() {
       const t=this.clock;
-      this.bus.position.set(wrap(164-t*5.6,350)-175,.035,-2.7);
+      const [bus,car,cab,cross]=this.traffic;
+      this.signals.update(t);
+      this.bus.position.set(bus.x,.035,bus.lane);
       this.bus.rotation.y=Math.PI;
-      const sedanX=wrap(153+t*6.4,350)-175;
-      this.car.position.set(sedanX,.035,3.1);
+      this.car.position.set(car.x,.035,car.lane);
+      this.crossCar.position.set(cross.lane,.035,cross.x);
+      this.crossCar.rotation.y=-Math.PI/2;
       const sedan=this.models.sedan?.model, taxi=this.models.taxi?.model;
-      if (sedan) {sedan.position.set(sedanX,.035,3.1); sedan.rotation.y=-Math.PI/2;}
-      if (taxi) {taxi.position.set(wrap(191+t*7.1,350)-175,.035,5.95); taxi.rotation.y=-Math.PI/2;}
+      if (sedan) {sedan.position.set(car.x,.035,car.lane); sedan.rotation.y=-Math.PI/2;}
+      if (taxi) {taxi.position.set(cab.x,.035,cab.lane); taxi.rotation.y=-Math.PI/2;}
       for(const [i,p] of this.walkers.entries()) {
         const time=t*(.93+.1*i)+[30,45,55][i], phase=wrap(time,250), reverse=phase>=125;
         const x=-57+(reverse?250-phase:phase);
@@ -274,6 +391,15 @@
       this.commuterPhase=phase;
       commuterPose(model,this.commuterTravel);
     }
+    advance(seconds) {
+      // Substeps preserve a complete stop even on a slow frame. Visibility and
+      // reduced-motion changes reset the frame clock instead of fast-forwarding.
+      while(seconds>.000001){
+        const dt=Math.min(seconds,.05);
+        for(const v of this.traffic)moveVehicle(v,dt,this.clock);
+        this.clock+=dt;seconds-=dt;
+      }
+    }
     renderFrame() {
       if (this.status!=='ready') return;
       const visible=this.map.getZoom()>=this.minZoom;
@@ -293,7 +419,7 @@
       if (walk) this.updateCommuter(person.model);
       if (!animate) {this.last=0; return;}
       const now=performance.now();
-      if (this.last) this.clock+=Math.min((now-this.last)/1000,.12);
+      if (this.last) this.advance(Math.min((now-this.last)/1000,.25));
       this.last=now; this.updateActors();
       this.map.triggerRepaint();
     }
@@ -303,8 +429,13 @@
         const records=await response.json();
         const rings=records.filter(r=>r.ring?.length>=3).map(r=>geographicRing(r.ring));
         const shops=this.object?.getObjectByName('Arcades_balconies_glazing_and_shops');
-        for (const x of JSON.parse(shops?.userData.shop_x || '[]'))
-          rings.push(geographicRing([[x-4.52,11],[x+4.52,11],[x+4.52,22],[x-4.52,22]]));
+        const frontage=shops?.userData.frontage_rings;
+        if(frontage){
+          for(const ring of typeof frontage==='string'?JSON.parse(frontage):frontage)rings.push(geographicRing(ring));
+        }else{
+          for (const x of JSON.parse(shops?.userData.shop_x || '[]'))
+            rings.push(geographicRing([[x-4.52,11],[x+4.52,11],[x+4.52,22],[x-4.52,22]]));
+        }
         return {type:'MultiPolygon',coordinates:rings};
       });
       return this.mask;

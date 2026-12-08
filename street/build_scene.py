@@ -8,6 +8,8 @@ vehicles, people and their motion are authored illustrative assets.
 import json
 import math
 import random
+import sys
+from array import array
 from pathlib import Path
 
 import bpy
@@ -17,7 +19,19 @@ ROOT = Path(__file__).resolve().parent
 rng = random.Random(31257)
 TAU = 2 * math.pi
 JUNCTIONS = [(-93.475,5.6,True), (.157,4.4,False), (62.587,5.2,False)]
-SHOP_XS = [x for x in range(-79,59,9) if abs(x-.157) >= 9.1]
+# x, width, street-side wall Y, height, facade design, wall, trim, storefront tile.
+# West modules follow the two setbacks in OSM 336673482 where the footprint exists.
+FRONTAGES = [
+    (-75.6, 19.4, 31.50, 12.65, "brick_arcade", "9a6250", "d4b394", 0),
+    (-55.7, 19.4, 31.43, 12.65, "terrace",     "c3ac8b", "704d41", 1),
+    (-34.4, 21.4, 13.30, 13.65, "stone_arcade","d9c8a8", "b09d7d", 2),
+    (-14.9, 15.4, 13.94,  9.15, "tea_house",   "ac825b", "5c4842", 1),
+    ( 12.6, 11.8, 14.12, 10.85, "glass_gallery","486a70","cad0c3", 3),
+    ( 25.8, 13.9, 15.40, 13.05, "fins",        "ccd0c6", "796752", 0),
+    ( 40.0, 13.8, 14.32, 12.05, "garden_bays", "cbbca5", "667568", 3),
+    ( 52.1,  9.5, 15.18,  8.95, "lantern",     "52666b", "cfb58c", 2),
+]
+SHOP_XS = [unit[0] for unit in FRONTAGES]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 solid = bpy.data.materials.new("Painted architectural surfaces")
@@ -153,8 +167,11 @@ for x,half,through in JUNCTIONS:
     for sx in (x-half-2.2,x+half+2.2):
         for j in range(-9,10):
             ground.box(sx,j*.76,.045,3.0,.39,.015,"ebe6d4")
-        ground.box(sx-2,3.7,.045,.24,7.5,.012,"f3ebd5")
-        ground.box(sx+2,-3.7,.045,.24,7.5,.012,"f3ebd5")
+    ground.box(x-half-4.55,-3.7,.045,.24,7.5,.012,"f3ebd5")
+    ground.box(x+half+4.55,3.7,.045,.24,7.5,.012,"f3ebd5")
+    if through:
+        ground.box(x-half/2,13.0,.045,half-.4,.22,.012,"f3ebd5")
+        ground.box(x+half/2,-13.0,.045,half-.4,.22,.012,"f3ebd5")
     # Transverse pedestrian crossing along the positive-Y frontage sidewalk.
     for j in range(-5,6):
         ground.box(x+j*half/5.7,10.7,.045,.40,2.2,.014,"ebe6d4")
@@ -203,47 +220,206 @@ for item in footprints:
 city.finish("OSM_building_footprints_and_facade_bands")
 
 
-front=Mesh()
-shopcolors=("327d74","995a49","747849","a48b51","457886","8f6048")
-for k,x in enumerate(SHOP_XS):
-    # The close facades are authored architectural studies along the +Y frontage.
-    depth=8.6
-    floors=rng.choice((3,4,4,5))
-    height=3.7+floors*3
-    stone=rng.choice(("d0be9e","bfad96","c8c3b1","b2b6aa","bfafa4"))
-    front.box(x,17.5,.16,8.85,depth,height,stone)
-    front.box(x,13.12,4.1,9.04,.42,.24,"eee0c9")
-    front.box(x,12.15,3.8,9.02,2.15,.28,"a59c89")
-    for col in (-3.9,3.9):
-        front.box(x+col,11.33,.16,.35,.44,3.62,"c3b7a1")
-    front.box(x,13.06,.29,7.72,.11,2.69,"465758")
-    for col in (-3.3,-1.65,0,1.65,3.3):
-        front.box(x+col,12.96,.28,.085,.1,2.7,"b6b6a3")
-    front.box(x,12.94,2.96,8,.13,.72,shopcolors[k%len(shopcolors)])
-    # Woven shade over the arcade.
-    for col in range(11):
-        front.box(x-3.9+col*.77,12.53,2.88,.75,.85,.09,
-                  "d5c9ab" if col%4==0 else shopcolors[k%len(shopcolors)])
-    for floor in range(floors):
-        z=4.46+3*floor
-        for col in (-2.70,0,2.7):
-            front.box(x+col,13.08,z,1.84,.16,1.72,"526968")
-            front.box(x+col+.81,12.96,z+.07,.065,.12,1.65,"d9d1be")
-            front.box(x+col,12.94,z+.8,1.8,.09,.06,"a2a99f")
-            front.box(x+col,12.88,z-.1,2.04,.39,.12,"e7dcc4")
-        if (floor+k)%2==0:
-            front.box(x-2.7,12.56,z-.13,2.7,1.12,.17,"c2baa9")
-            for dx in (-1.22,-.73,-.22,.29,.78,1.22):
-                front.box(x-2.7+dx,12.07,z,.045,.035,.77,"71766e")
-            front.box(x-2.7,12.07,z+.74,2.56,.055,.065,"697572")
-        front.box(x+3.75,12.87,z+.14,.76,.46,.51,"c6c8b9")
-    front.box(x,17.5,height+.18,9.03,8.85,.21,"e4dbca")
-    front.box(x+1,17.8,height+.43,3.4,3.7,1.1,"b4ad96")
-    if k%2==0:
-        front.pole((x+1,18,height+1.5),(x+1,18,height+3.15),.83,"babbb1",sides=14)
-        front.box(x-3.95,12.45,4.25,.63,.54,2.27,shopcolors[(k+2)%6])
+front = Mesh()
+shop_glass = []
+upper_glass = []
+frontage_rings = []
+# Small profile details are batched into one vertex-painted mesh. The changing
+# setback, roofline, arcade depth and bay widths do the work at street distance.
+def arch(x, y, width, spring, color):
+    r=width/2
+    for i in range(12):
+        a=math.pi*i/12; b=math.pi*(i+1)/12
+        ring=[(x+(r+t)*math.cos(angle), y, spring+(r+t)*math.sin(angle))
+              for t,angle in ((0,a),(.25,a),(.25,b),(0,b))]
+        front.shape(ring+[(vx,y+.48,vz) for vx,_,vz in ring],
+                    [(0,1,2,3),(7,6,5,4),(0,4,5,1),(1,5,6,2),(2,6,7,3),(3,7,4,0)],color)
+
+def window(x,y,z,w,h,trim,glass,balcony=False):
+    front.box(x,y-.065,z-.12,w+.24,.23,h+.24,trim)
+    front.box(x,y-.205,z,w,.115,h,glass)
+    upper_pane(x,y-.266,z,w,h,int(abs(x+z))%4)
+    front.box(x,y-.284,z,.052,.07,h,trim)
+    front.box(x,y-.277,z+h*.68,w,.072,.07,trim)
+    front.box(x,y-.26,z-.17,w+.36,.50,.12,"afa995")
+    if balcony:
+        front.box(x,y-.56,z-.22,w+.53,1.15,.16,"b9b29e")
+        for f in (-.5,-.25,0,.25,.5):
+            cx=x+f*(w+.40)
+            front.box(cx,y-1.05,z-.06,.045,.06,.83,"566762")
+        front.box(x,y-1.05,z+.73,w+.50,.10,.075,"718078")
+
+def window_wall(x,y,z,w,h,bays,trim,seed):
+    tones=("537780","64828a","446872","718b90","55727a")
+    pitch=w/bays
+    for i in range(bays):
+        cx=x-w/2+(i+.5)*pitch
+        front.box(cx,y-.17,z,pitch-.10,.12,h,tones[(i+seed)%len(tones)])
+        upper_pane(cx,y-.235,z,pitch-.12,h,(i+seed)%4)
+        front.box(cx+pitch/2-.04,y-.30,z,.11,.19,h,trim)
+        front.box(cx,y-.26,z+h*.71,pitch,.10,.09,trim)
+    front.box(x,y-.15,z-.16,w+.15,.49,.16,trim)
+
+def planter(x,y,z,w,depth=1.0):
+    front.box(x,y,z,w,depth,.38,"877c67")
+    front.box(x,y,z+.38,w-.14,depth-.12,.07,"514e3c")
+    n=max(2,round(w/1.25))
+    for i in range(n):
+        f=(i+.5)/n
+        front.ellipsoid(x+w*(f-.5),y,z+.57,w/n*.55,depth*.48,.32,
+                        ("57674b","667954","768260")[i%3],3,7)
+
+def glass_pane(x,y,z,w,h,tile):
+    # Crop a single design from the four-column original shopfront photograph.
+    # A 1.1–1.5 m portal keeps the photographed view close to its native aspect.
+    u=.25*tile
+    shop_glass.append(([(x-w/2,y,z),(x+w/2,y,z),(x+w/2,y,z+h),(x-w/2,y,z+h)],
+                       [(u+.002,.012),(u+.248,.012),(u+.248,.98),(u+.002,.98)]))
+    front.box(x-w/2-.045,y-.025,z-.04,.085,.13,h+.08,"65716a")
+    front.box(x+w/2+.045,y-.025,z-.04,.085,.13,h+.08,"65716a")
+    front.box(x,y-.025,z+h,w+.17,.13,.085,"8f998c")
+
+def upper_pane(x,y,z,w,h,tile):
+    u=tile/4
+    upper_glass.append(([(x-w/2,y,z),(x+w/2,y,z),(x+w/2,y,z+h),(x-w/2,y,z+h)],
+                        [(u+.003,.005),(u+.247,.005),(u+.247,.995),(u+.003,.995)]))
+
+def sign_type(label,x,y,z,w,h,color,font=None):
+    curve=bpy.data.curves.new("Letter shapes","FONT")
+    curve.body=label;curve.align_x="CENTER";curve.align_y="CENTER";curve.resolution_u=4
+    if font: curve.font=font
+    lettering=bpy.data.objects.new("Temporary type outline",curve)
+    scene.collection.objects.link(lettering)
+    evaluated=lettering.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh=evaluated.to_mesh()
+    try:
+        if not mesh.vertices: return
+        lo=min(v.co.x for v in mesh.vertices);hi=max(v.co.x for v in mesh.vertices)
+        low=min(v.co.y for v in mesh.vertices);high=max(v.co.y for v in mesh.vertices)
+        scale=min(w/max(.01,hi-lo),h/max(.01,high-low))
+        vertices=[(x+(v.co.x-(lo+hi)/2)*scale,y,z+(v.co.y-(low+high)/2)*scale) for v in mesh.vertices]
+        mesh.calc_loop_triangles();front.shape(vertices,[tuple(t.vertices) for t in mesh.loop_triangles],color)
+    finally:
+        evaluated.to_mesh_clear();bpy.data.objects.remove(lettering,do_unlink=True);bpy.data.curves.remove(curve)
+
+font_paths=[Path("C:/Windows/Fonts/msjhbd.ttc"),Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")]
+cjk=next((bpy.data.fonts.load(str(f)) for f in font_paths if f.exists()),None)
+signs=[("林間書房","PARK BOOKS"),("茶與日常","TEA ROOM"),("穀日麵包","GRAIN BAKERY"),("木庭茶舖","TIMBER TEA"),
+       ("晴光花室","FLORAL ATELIER"),("澄光藝廊","PARKSIDE GALLERY"),("蒔光植栽","GREEN HOUSE"),("日向工房","DAYLIGHT STUDIO")]
+for k,(x,w,y,h,style,wall,trim,tile) in enumerate(FRONTAGES):
+    left=x-w/2;right=x+w/2;depth=9.3 if k<4 else 10
+    frontage_rings.append([[left,y-2.2],[right,y-2.2],[right,y+depth],[left,y+depth]])
+    # Roof parapets are vertical with a real recessed roof and both front and
+    # side returns so they remain legible while descending from the board.
+    front.box(x,y+depth/2,.16,w,depth,h-.60,wall)
+    front.box(x,y+depth/2,h-.42,w-.32,depth-.32,.18,"867f70")
+    for sy in (y+.12,y+depth-.12):
+        front.box(x,sy,h-.43,w,.25,.48,trim)
+    for sx in (left+.11,right-.11):
+        front.box(sx,y+depth/2,h-.43,.23,depth,.48,trim)
+    front.box(x,y+.02,h-.12,w+.26,.4,.17,trim)
+    if k not in (0,2):
+        front.box(x+w*.14,y+depth*.67,h-.24,w*.25,depth*.32,.86,wall)
+        front.box(x+w*.14,y+depth*.67,h+.60,w*.25+.22,depth*.32+.22,.13,trim)
+    # Parapet returns, drain stacks and the condenser fan guards are visible
+    # from a block away as well as from the elevated game board.
+    for i in range(2):
+        cx=left+1.9+i*1.35
+        front.box(cx,y+depth*.70,h-.23,1.08,1.24,.62,"a7aba1")
+        front.pole((cx,y+depth*.70,h+.39),(cx,y+depth*.70,h+.43),.40,"687169",sides=14)
+        for rib in (-.23,-.09,.09,.23):
+            front.box(cx+rib,y+depth*.70,h+.435,.034,.59,.024,"a6a99b")
+    front.pole((right-.21,y-.17,.25),(right-.21,y-.17,h-.45),.08,trim,sides=8)
+    # Recessed storefronts fill individual bays. Modelled shelves, canopies,
+    # lintels and metal frames cast readable shadows around the image details.
+    bays=max(3,round(w/3.6));spacing=(w-.65)/bays
+    for b in range(bays):
+        bx=x+(b-(bays-1)/2)*spacing
+        glass_pane(bx-.64,y-.09,.31,1.15,2.36,tile)
+        glass_pane(bx+.64,y-.09,.31,1.15,2.36,(tile+(b==bays-1))%4)
+    arcade=style in ("brick_arcade","stone_arcade")
+    if arcade:
+        n=max(3,round(w/3.75));pitch=w/n; soffit=2.18
+        for b in range(n):
+            cx=left+(b+.5)*pitch
+            arch(cx,y-1.72,pitch-.55,soffit,trim)
+        for i in range(n+1):
+            cx=left+i*pitch
+            front.box(cx,y-1.45,.16,.48,.65,2.14,wall)
+            front.box(cx,y-1.42,.16,.60,.79,.22,trim)
+            front.box(cx,y-1.42,2.09,.63,.80,.21,trim)
+        front.box(x,y-.55,3.95,w+.27,2.96,.26,trim)
+        if style=="brick_arcade":
+            # Staggered terracotta panel joints and a stepped masonry cornice.
+            for level in range(9):
+                for b in range(8):
+                    bx=left+.90+(b+(level%2)*.44)*2.37
+                    if bx<right-.6:front.box(bx,y-.028,4.32+level*.85,.83,.08,.10,"b98164")
+            for i in range(15):front.box(left+.42+i*w/15,y-.19,h-.67,.33,.56,.39,trim)
+        for r in range(2):
+            for i in range(n):
+                window(left+(i+.5)*pitch,y,4.65+r*3.35,pitch*.59,2.21,trim,
+                       ("546b6e","6b7f7c","53686b")[(r+i)%3],style=="stone_arcade" and r==0)
+    elif style in ("terrace","garden_bays"):
+        for r in range(2):
+            z=4.7+r*3.10;n=4 if k<4 else 3; pitch=w/n
+            window_wall(x,y,z,w-.70,2.18,n*2,trim,r)
+            front.box(x,y-.73,z-.29,w-.18,1.72,.23,wall)
+            for i in range(n):
+                bx=left+(i+.5)*pitch
+                front.box(bx,y-1.40,z-.06,pitch-.62,.22,.60,trim)
+                planter(bx,y-1.35,z+.48,pitch*.58,.47)
+            front.box(x,y-.77,3.32,w+.1,1.68,.23,trim)
+    elif style in ("glass_gallery","fins"):
+        n=4 if style=="glass_gallery" else 5
+        for r in range(2):
+            z=4.38+r*2.65
+            window_wall(x,y,z,w-.48,2.53,n*2,trim,k+r)
+        if style=="fins":
+            for i in range(22):
+                bx=left+.43+i*(w-.86)/21
+                front.box(bx,y-.55,4.22,.12,.92,5.37,"9c8769")
+        else:
+            for i in (0,2,4):
+                bx=left+.22+i*(w-.44)/4
+                front.box(bx,y-.37,3.56,.32,.68,h-3.63,trim)
+        front.box(x,y-.74,3.46,w+.12,1.72,.21,trim)
+    else:
+        window_wall(x,y,4.28,w-.62,2.35,max(4,round(w/1.5)),trim,k)
+        for i in range(round(w*1.5)):
+            bx=left+.32+i*.61
+            if bx<right-.22:front.box(bx,y-.43,4.13,.10,.53,2.72,trim)
+        front.box(x,y-.78,3.35,w+.30,1.87,.22,trim)
+        if style=="lantern":
+            for b in range(3):
+                bx=left+(b+.5)*w/3
+                front.hull([chamfer(bx,y+5,h-.35,2.04,3.82,.18),chamfer(bx+.44,y+5,h+.73,1.24,3.62,.14)],"839d9c")
+    # Small original signage and grounded shop furnishing breaks repeat patterns.
+    board_z=3.38 if arcade else 3.02
+    board_y=y-1.81 if arcade else y-.18
+    front.box(x,board_y,board_z-.32,min(5.15,w*.53),.16,.65,("445a52","684c3d","716146","345c5f")[k%4])
+    label,latin=signs[k]
+    sign_type(label if cjk else latin,x,board_y-.088,board_z+.09,w*.36,.32,"f0e5c8",cjk)
+    sign_type(latin,x,board_y-.09,board_z-.19,min(3.3,w*.36),.11,"d4c7a9")
+    planter(right-1.12,y-1.06,.17,1.38,.72)
+    front.box(left+.72,y-1.06,.19,.71,.11,.75,"776850")
+    front.box(left+.72,y-1.14,.30,.51,.045,.52,"4a5d52")
+    for n in range(3):front.box(left+.72,y-1.176,.43+.095*n,.30-n*.03,.01,.018,"d3bf8b")
+    if y>24:
+        # Footprint 336673482 steps back 18 m: dressed pedestrian forecourt
+        # occupies that recess rather than pulling the surveyed wall to the curb.
+        front.box(x,(13+y)/2,.157,w,y-13,.045,"b3a894")
+        for i in range(5):
+            front.box(x,14.2+i*3.7,.203,w-.12,.055,.012,"928b79")
+        for sx in (left+1.75,right-1.75):planter(sx,19,.21,2.15,2.5)
+        for sx in (x-2.3,x+2.3):
+            front.box(sx,21.5,.22,2.28,.55,.35,"8b8170")
+            front.box(sx,21.5,.57,2.46,.64,.10,"a48665")
 facades=front.finish("Arcades_balconies_glazing_and_shops")
 facades["shop_x"]=json.dumps(SHOP_XS)
+facades["frontage_rings"]=json.dumps(frontage_rings)
+facades["frontage_styles"]=json.dumps([unit[4] for unit in FRONTAGES])
+facades["reference_way"]="336673482; street elevations are original illustrations"
 
 park=Mesh()
 canopies=[]
@@ -286,9 +462,6 @@ for x,half,through in JUNCTIONS:
         park.pole((x+sign*6,y,.16),(x+sign*6,y,5.44),.12,"6d766f",.09)
         park.pole((x+sign*6,y,5.38),(x+sign*6,sign*2.5,5.38),.07,"717c78",.05)
         park.box(x+sign*6,sign*3.45,4.91,.37,1.16,.53,"3e4847")
-        for i, shade in enumerate(("52615d","6d6653","70b88c")):
-            park.pole((x+sign*6-.19,sign*3.45-.39+i*.39,5.18),
-                      (x+sign*6-.22,sign*3.45-.39+i*.39,5.18),.14,shade,sides=10)
 items=park.finish("Park_trees_benches_lamps_and_signals")
 items["crowns"]=json.dumps(canopies,separators=(",",":"))
 
@@ -382,13 +555,119 @@ for n,(top,pants,skin,hair) in enumerate((("dba654","49575d","c29072","3f3b34"),
         arm.ellipsoid(.044,side*.038,-.447,.049,.042,.057,skin,4,7)
         arm.finish(f"Arm{n}{j}",person,(-.012,side*.185,1.345))
 
+def picture_material(name,filename,transparent=False):
+    mat=bpy.data.materials.new(name); mat.use_nodes=True
+    shader=mat.node_tree.nodes.get("Principled BSDF")
+    image=bpy.data.images.load(str(filename),check_existing=True)
+    tex=mat.node_tree.nodes.new("ShaderNodeTexImage");tex.image=image
+    mat.node_tree.links.new(tex.outputs["Color"],shader.inputs["Base Color"])
+    if transparent:
+        cut=mat.node_tree.nodes.new("ShaderNodeMath");cut.operation="GREATER_THAN"
+        cut.inputs[1].default_value=.34
+        mat.node_tree.links.new(tex.outputs["Alpha"],cut.inputs[0])
+        mat.node_tree.links.new(cut.outputs[0],shader.inputs["Alpha"])
+        shader.inputs["Roughness"].default_value=.92
+        mat.surface_render_method="DITHERED"
+        mat.use_backface_culling=False
+    else:
+        shader.inputs["Roughness"].default_value=.46
+    return mat
+
+def quads(name,surfaces,mat):
+    mesh=bpy.data.meshes.new(name)
+    pts=[];faces=[]
+    for vertices,uvs in surfaces:
+        off=len(pts); pts.extend(vertices);faces.append(tuple(range(off,off+4)))
+    mesh.from_pydata(pts,[],faces);mesh.update()
+    uv=mesh.uv_layers.new(name="UVMap")
+    for i,(_,uvs) in enumerate(surfaces):
+        for j in range(4): uv.data[4*i+j].uv=uvs[j]
+    obj=bpy.data.objects.new(name,mesh);scene.collection.objects.link(obj)
+    mesh.materials.append(mat)
+    return obj
+
+
+shopmat=picture_material("Original shopfront inset atlas",ROOT/"shopfronts.jpg")
+quads("Frontage_door_and_display_insets",shop_glass,shopmat)
+
+def baked_texture(name,w,h,pixels,roughness):
+    image=bpy.data.images.new(name,w,h)
+    image.pixels.foreach_set(pixels)
+    image.file_format="PNG";image.pack()
+    material=bpy.data.materials.new(name);material.use_nodes=True
+    shader=material.node_tree.nodes.get("Principled BSDF")
+    tex=material.node_tree.nodes.new("ShaderNodeTexImage");tex.image=image
+    material.node_tree.links.new(tex.outputs["Color"],shader.inputs["Base Color"])
+    shader.inputs["Roughness"].default_value=roughness
+    return material
+
+# Upper windows use original park foliage reflections sampled from the top of the
+# existing image, graded as architectural glass with four distinct curtain states.
+source_image=bpy.data.images.load(str(ROOT/"shopfronts.jpg"),check_existing=True)
+sw,sh=source_image.size
+samples=array("f",[0.])*len(source_image.pixels);source_image.pixels.foreach_get(samples)
+colors=array("f")
+for row in range(128):
+    v=row/127
+    for col in range(512):
+        design=col//128;u=(col%128)/127
+        sx=min(sw-1,int((design+.05+.90*u)*sw/4))
+        sy=min(sh-1,int((.68+.29*v)*sh))
+        i=4*(sy*sw+sx);r,g,b=samples[i:i+3]
+        haze=.03+.06*v
+        tint=[.043+haze*.66+r*.22,.067+haze*.83+g*.22,.082+haze+b*.19]
+        curtain=(design==0 and u<.23) or (design==2 and u>.70)
+        if curtain:
+            fold=.36+.09*math.cos(u*math.pi*43)
+            tint=[.07+fold*.48+r*.09,.08+fold*.45+g*.09,.08+fold*.39+b*.1]
+        if design==3 and v>.67:
+            stripe=.14 if int((1-v)*96)%2 else .23
+            tint=[.09+stripe*.6,.095+stripe*.63,.10+stripe*.6]
+        colors.extend((*tint,1))
+quads("Frontage_upper_reflections_and_curtains",upper_glass,
+      baked_texture("Upper glazing from original park reflections",512,128,colors,.36))
+
+# A metre-scaled seamless aggregate replaces a single flat swatch at street
+# distance. The overlay sits below every marking and follows the two asphalt decks.
+grain=random.Random(87355);pixels=array("f")
+for j in range(128):
+    for i in range(128):
+        local=.88+.24*grain.random()+.05*math.cos(i*TAU/128)*math.sin(j*TAU/128)
+        if grain.random()<.026:local+=.30
+        pixels.extend((.101*local,.111*local,.117*local,1))
+asphalt=baked_texture("Original fine asphalt aggregate",128,128,pixels,.94)
+road_surfaces=[]
+def road_patch(x0,x1,y0,y1,z):
+    ring=[(x0,y0,z),(x1,y0,z),(x1,y1,z),(x0,y1,z)]
+    road_surfaces.append((ring,[(x/2.3,y/2.3) for x,y,_ in ring]))
+road_patch(-265,265,-8,8,.014)
+for x,half,through in JUNCTIONS:
+    road_patch(x-half,x+half,-122.5 if through else 0,122.5 if through else 123,.033)
+quads("Roadbed_aggregate_below_markings",road_surfaces,asphalt)
+leafmap=ROOT/"source"/"leaf-spray.png"
+if leafmap.is_file():
+    foliage=picture_material("Perforated camphor foliage | procedural leaf strokes",leafmap,True)
+    foliage_rng=random.Random(1601); cards=[]
+    for x,y,h in canopies:
+        for j in range(24):
+            a=2.39996*j; v=.95-1.91*j/23
+            radius=math.sqrt(1-v*v)*(2.91+foliage_rng.random()*.39)
+            center=Vector((x+math.cos(a)*radius,y-math.sin(a)*radius,h+v*1.51))
+            size=1.9+foliage_rng.random()*.62
+            side=Vector((-math.sin(a),-math.cos(a),foliage_rng.uniform(-.2,.2))).normalized()*size*.5
+            up=Vector((0,0,size*.395))
+            cards.append(([center-side-up,center+side-up,center+side+up,center-side+up],
+                          [(0,0),(1,0),(1,1),(0,1)]))
+    quads("Park_camphor_leaf_sprays",cards,foliage)
+
+
 scene["attribution"]="Building footprints and street alignment © OpenStreetMap contributors, ODbL 1.0. Facades, actors, foliage and motion are illustrative."
 scene["origin_lon_lat"]=[120.6423417,24.1622620]
 scene["metres_per_unit"]=1.0
 target=ROOT/"park-edge.glb"
 bpy.ops.export_scene.gltf(filepath=str(target),export_format="GLB",export_yup=True,
                           export_extras=True,export_animations=False,
-                          export_texcoords=False, export_normals=True,
+                          export_texcoords=True, export_normals=True,
                           export_draco_mesh_compression_enable=True,
                           export_draco_mesh_compression_level=6,
                           export_draco_position_quantization=18,
@@ -415,61 +694,9 @@ def make_source_scene():
     lighting=collection("04 | Cameras and afternoon sunlight")
     for obj in list(scene.objects):
         group=(infrastructure if obj.name.startswith(("OSM_","Roads_")) else
-               authored if obj.name.startswith(("Arcades_","Park_","Bus_shelter")) else moving)
+               authored if obj.name.startswith(("Arcades_","Park_","Bus_shelter","Frontage_")) else moving)
         for old in list(obj.users_collection): old.objects.unlink(obj)
         group.objects.link(obj)
-
-    def picture_material(name,filename,transparent=False):
-        mat=bpy.data.materials.new(name); mat.use_nodes=True
-        shader=mat.node_tree.nodes.get("Principled BSDF")
-        image=bpy.data.images.load(str(filename),check_existing=True)
-        tex=mat.node_tree.nodes.new("ShaderNodeTexImage");tex.image=image
-        mat.node_tree.links.new(tex.outputs["Color"],shader.inputs["Base Color"])
-        if transparent:
-            mat.node_tree.links.new(tex.outputs["Alpha"],shader.inputs["Alpha"])
-            shader.inputs["Roughness"].default_value=.92
-            mat.surface_render_method="DITHERED"
-        else:
-            shader.inputs["Roughness"].default_value=.46
-        return mat
-
-    def quads(name,surfaces,mat):
-        mesh=bpy.data.meshes.new(name)
-        pts=[];faces=[]
-        for vertices,uvs in surfaces:
-            off=len(pts); pts.extend(vertices);faces.append(tuple(range(off,off+4)))
-        mesh.from_pydata(pts,[],faces);mesh.update()
-        uv=mesh.uv_layers.new(name="UVMap")
-        for i,(_,uvs) in enumerate(surfaces):
-            for j in range(4): uv.data[4*i+j].uv=uvs[j]
-        obj=bpy.data.objects.new(name,mesh);authored.objects.link(obj)
-        mesh.materials.append(mat)
-        return obj
-
-    if (ROOT/"shopfronts.jpg").is_file():
-        shopmat=picture_material("Ground-floor shopfront atlas | original generated reference",ROOT/"shopfronts.jpg")
-        panes=[]
-        for i,x in enumerate(SHOP_XS):
-            offset=(i%4)*.25
-            verts=[(x-3.84,12.90,.32),(x+3.84,12.90,.32),
-                   (x+3.84,12.90,2.92),(x-3.84,12.90,2.92)]
-            panes.append((verts,[(offset,.07),(offset+1,.07),(offset+1,.72),(offset,.72)]))
-        quads("Editable shop windows",panes,shopmat)
-    leafmap=source_dir/"leaf-spray.png"
-    if leafmap.is_file():
-        foliage=picture_material("Perforated camphor foliage | procedural leaf strokes",leafmap,True)
-        foliage_rng=random.Random(1601); cards=[]
-        for x,y,h in canopies:
-            for j in range(32):
-                a=2.39996*j; v=.95-1.91*j/31
-                radius=math.sqrt(1-v*v)*(2.91+foliage_rng.random()*.39)
-                center=Vector((x+math.cos(a)*radius,y-math.sin(a)*radius,h+v*1.51))
-                size=1.9+foliage_rng.random()*.62
-                side=Vector((-math.sin(a),-math.cos(a),foliage_rng.uniform(-.2,.2))).normalized()*size*.5
-                up=Vector((0,0,size*.395))
-                cards.append(([center-side-up,center+side-up,center+side+up,center-side+up],
-                              [(0,0),(1,0),(1,1),(0,1)]))
-        quads("Editable crown leaf clusters",cards,foliage)
 
     def location_keys(obj,a,b):
         for frame,point in ((1,a),(241,b)):
@@ -529,9 +756,11 @@ def make_source_scene():
                 s.shading.type="MATERIAL"
     bpy.ops.file.pack_all()
     for img in bpy.data.images:
-        if img.packed_file: img.filepath="//"+("leaf-spray.png" if "leaf-spray" in img.name else "../shopfronts.jpg")
+        if img.packed_file and img.name.startswith("leaf-spray"): img.filepath="//leaf-spray.png"
+        if img.packed_file and img.name.startswith("shopfronts"): img.filepath="//../shopfronts.jpg"
     bpy.ops.wm.save_as_mainfile(filepath=str(source_dir/"taichung-park.blend"),compress=True)
     print("EDITABLE_STREET",len(scene.objects),scene.camera.name)
 
 
-make_source_scene()
+if "--web-only" not in sys.argv:
+    make_source_scene()

@@ -8,6 +8,7 @@
   const blastDuration = 1720;
   const stillHitDuration = 780;
   const radians = Math.PI/180;
+  const glyphSampleMs=200, glyphTurnCos=Math.cos(4*radians);
   const northing = lat => Math.asinh(Math.tan(lat*radians));
   const latitudeAt = y => Math.atan(Math.sinh(y))/radians;
   const clamp = (n,min,max) => Math.min(max,Math.max(min,n));
@@ -76,6 +77,13 @@
       this.root.scale.setScalar(this.scale);
       this.point=new T.Vector3(); this.raycaster=new T.Raycaster();
       this.rayLocal=new T.Ray();this.inverse=new T.Matrix4();this.ndc=new T.Vector2();
+      this.glyphRight={value:new T.Vector2(-1,0)};
+      this.cameraRight=new T.Vector3();
+      this.glyphPending=true;this.glyphExact=true;this.glyphSampledAt=-Infinity;
+      this.turning=()=>{this.glyphPending=true;};
+      this.turned=()=>{this.glyphPending=true;this.glyphExact=true;this.request();};
+      this.map.on('rotate',this.turning);
+      this.map.on('rotateend',this.turned);
       this.pose=new T.Object3D(); this.flatPlane=new T.Plane(new T.Vector3(0,0,1),0);
       this.xEdges=[];this.yEdges=[];this.cells=[];this.tweens=new Map();
       this.geometries=new Set();this.materials=new Set();this.batches=[];
@@ -118,6 +126,30 @@
       this.request();
     }
     geometry(g){this.geometries.add(g);return g;}
+    orientGlyph(shader) {
+      // Each body and outline shares one board-local screen-right vector.
+      // Rotate after applying its XY scale, keeping its instance centre fixed.
+      shader.uniforms.mineGlyphRight=this.glyphRight;
+      shader.vertexShader='uniform vec2 mineGlyphRight;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+        #include <begin_vertex>
+        vec2 glyphScale=vec2(instanceMatrix[0][0],instanceMatrix[1][1]);
+        mat2 glyphYaw=mat2(mineGlyphRight,vec2(-mineGlyphRight.y,mineGlyphRight.x));
+        transformed.xy=(glyphYaw*(transformed.xy*glyphScale))/glyphScale;
+      `);
+    }
+    updateGlyphYaw(now) {
+      if(!this.glyphPending || (!this.glyphExact && now-this.glyphSampledAt<glyphSampleMs))return;
+      const exact=this.glyphExact;
+      this.glyphPending=false;this.glyphExact=false;this.glyphSampledAt=now;
+      this.root.updateWorldMatrix(true,false);
+      this.inverse.copy(this.root.matrixWorld).invert();
+      this.cameraRight.setFromMatrixColumn(this.native.camera.matrixWorld,0).transformDirection(this.inverse);
+      const {x,y}=this.cameraRight, length=Math.hypot(x,y);
+      if(length<1e-8)return;
+      const right=this.glyphRight.value,dx=x/length,dy=y/length;
+      if(!exact && right.x*dx+right.y*dy>glyphTurnCos)return;
+      if(Math.abs(right.x-dx)+Math.abs(right.y-dy)>1e-12)right.set(dx,dy);
+    }
     batch(name,geometry,material,capacity,order=0){
       const mesh=new this.T.InstancedMesh(geometry,material,Math.max(1,capacity));
       mesh.name=name;mesh.count=0;mesh.frustumCulled=false;mesh.renderOrder=order;
@@ -188,9 +220,13 @@
       for(const value of [1,2,3,4,5,6,7,8,'?','mine']){
         const geo=this.geometry(glyph(T,value)), tint=value==='?'?'#b17322':value==='mine'?'#bd5030':numberColors[value];
         const face=basic({color:tint}),side=basic({color:new T.Color(tint).multiplyScalar(.62)});
+        const border=basic({color:'#fff3d5'});
+        if(typeof value==='number'){
+          for(const mat of [face,side,border])mat.onBeforeCompile=shader=>this.orientGlyph(shader);
+        }
         this.labels[value]={
           body:this.batch('extruded-glyph-'+value,geo,[face,side],n,3),
-          border:this.batch('glyph-outline-'+value,geo,basic({color:'#fff3d5'}),n,2)
+          border:this.batch('glyph-outline-'+value,geo,border,n,2)
         };
       }
       this.flagPole=this.batch('flag-poles',cube,basic({color:'#e4d7ae'}),n,5);
@@ -316,8 +352,9 @@
     label(value,c,z,progress=1) {
       const item=this.labels[value], k=this.unit*.61*(.76+.24*progress);
       const thick=clamp(this.unit*.019,1.0,2.5)/.062;
-      this.place(item.border,c.x,c.y,z-.34,k*1.12,k*1.075,thick,Math.PI);
-      this.place(item.body,c.x,c.y,z+.22,k,k,thick,Math.PI);
+      const yaw=typeof value==='number'?0:Math.PI;
+      this.place(item.border,c.x,c.y,z-.34,k*1.12,k*1.075,thick,yaw);
+      this.place(item.body,c.x,c.y,z+.22,k,k,thick,yaw);
     }
     markers(c) {
       const k=this.unit*.56;
@@ -395,6 +432,7 @@
     }
     update(now){
       if(this.disposed||!this.visible||!this.board)return;
+      this.updateGlyphYaw(now);
       if(this.dirty||this.tweens.size)this.drawBoard(now);
       this.drawBlast(now);
       if((this.tweens.size||(this.blast && !this.blast.still)) && !document.hidden)this.request();
@@ -430,6 +468,7 @@
     }
     diagnostics() {
       return {revision:this.T.REVISION,visible:this.visible,fade:this.fade,rows:this.rows||0,cols:this.cols||0,
+        glyphYawDegrees:Math.atan2(this.glyphRight.value.y,this.glyphRight.value.x)/radians,
         bounds:{...this.bounds},groundAltitude:this.h0,topAltitude:this.h0+elevation,
         thickness:this.thick||0,footprintMetres:[this.w||0,this.h||0],geometry:'InstancedMesh',
         leaves:this.leaves?.reduce((s,l)=>s+l.mesh.count,0)||0,
@@ -438,6 +477,7 @@
     }
     dispose(){
       if(this.disposed)return;this.disposed=true;
+      this.map.off('rotate',this.turning);this.map.off('rotateend',this.turned);
       this.native.off('preRender',this.frame);this.e8.detachEvent('destroy',this.destroyed);
       document.removeEventListener('visibilitychange',this.resume);
       this.root.removeFromParent();this.clearResources();this.board=null;
